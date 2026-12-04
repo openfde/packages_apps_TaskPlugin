@@ -59,6 +59,7 @@ class TaskbarOverlay : TaskbarPlugin, UninstallReceiver.AppUninstallListener {
         private const val KEY_DOCK_SCALE = "dock_scale"
 
         private const val KEY_TRASH_STORAGE = "trash_storage"
+        private const val ACTION_DISMISS_DOCK_POPUPS = "com.fde.recents.ACTION_DISMISS_DOCK_POPUPS"
 
         private const val DEFAULT_DOCK_SCALE = 1.0f
         private const val MIN_DOCK_SCALE = 0.5f
@@ -128,6 +129,7 @@ class TaskbarOverlay : TaskbarPlugin, UninstallReceiver.AppUninstallListener {
         resolver = hostContext!!.contentResolver
         val filter = IntentFilter()
         filter.addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
+        filter.addAction(ACTION_DISMISS_DOCK_POPUPS)
         hostContext!!.registerReceiver(closeSystemDialogsReceiver, filter, RECEIVER_EXPORTED)
 
         // Every display has its own DockAppsProvider. Refresh all of them when one taskbar
@@ -158,7 +160,9 @@ class TaskbarOverlay : TaskbarPlugin, UninstallReceiver.AppUninstallListener {
                 intent: Intent,
             ) {
                 Log.d(TAG, "onReceive() called with: context = $context, intent = $intent")
-                if (Intent.ACTION_CLOSE_SYSTEM_DIALOGS != intent.action) {
+                if (Intent.ACTION_CLOSE_SYSTEM_DIALOGS != intent.action &&
+                    ACTION_DISMISS_DOCK_POPUPS != intent.action
+                ) {
                     return
                 }
                 for (i in 0 until taskbarInstances.size()) {

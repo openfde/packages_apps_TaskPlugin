@@ -332,6 +332,25 @@ open class AbsTopPopWindow(
         }
     }
 
+    /**
+     * 窗口显示后按屏幕坐标微调垂直位置。仅适用于 Gravity.BOTTOM 定位的窗口：
+     * 正值把窗口往上移，负值往下移。
+     */
+    fun shiftVertically(delta: Int) {
+        if (delta == 0) {
+            return
+        }
+        val content = mContentView ?: return
+        val manager = windowManager ?: return
+        val layoutParams = params ?: return
+        if (!content.isAttachedToWindow) {
+            return
+        }
+        offsetY += delta
+        layoutParams.y = offsetY
+        manager.updateViewLayout(content, layoutParams)
+    }
+
     fun getContentView(): View? {
         return mContentView
     }

@@ -275,6 +275,11 @@ class DockAppAdapter(private val context: Context) :
             if (ACTION_SHOW_RECENTS.equals(app.action)) {
                 return@setOnContextClickListener true
             }
+            if (HostDesktopMode.dismissRecentsOverviewIfActive()) {
+                // 概览态右键点击 Dock 图标：先退出概览，再弹出右键菜单。
+                v.postDelayed({ makeListContexWindow(app, v) }, 120L)
+                return@setOnContextClickListener true
+            }
             if(!ACTION_DOCK_OVERVIEW.equals(app.action)) {
 //                makeAndFillContextWindow(app, v)
             }
@@ -282,13 +287,12 @@ class DockAppAdapter(private val context: Context) :
             true
         }
 
-        var marginReverse: Int = 0
-        if(dockScaleFactor < 0.8f){
-            marginReverse = context.resources?.getDimension(R.dimen.dock_status_margin)!!.toInt()
-        }
         val layoutParams = holder.iconIV.layoutParams as FrameLayout.LayoutParams
         val dimensionPixelSize = context.resources.getDimensionPixelSize(R.dimen.dock_icon_width)
-        val iconSize = (dimensionPixelSize * dockScaleFactor + 0.5f - marginReverse * 6).toInt()
+        // 图标始终按“实际生效的缩放”等比缩放。这里不要再对 scale<0.8 额外减 6px：
+        // 那会让 0.8 附近出现一个突变（0.79 -> 27px，0.80 -> 34px），dock 宽度变化时
+        // 图标尺寸会突然跳一档。
+        val iconSize = (dimensionPixelSize * dockScaleFactor + 0.5f).toInt().coerceAtLeast(1)
         layoutParams.width = iconSize
         layoutParams.height = iconSize
         holder.iconIV?.layoutParams = layoutParams

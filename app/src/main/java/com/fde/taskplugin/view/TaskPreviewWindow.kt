@@ -34,6 +34,8 @@ class TaskPreviewWindow(
         private const val TAG = "TaskPreviewWindow"
         private const val FADE_IN_DURATION = 120L
         private const val FADE_OUT_DURATION = 90L
+        /** 兜底：位置校正回调异常时也要淡入，避免预览窗一直透明 */
+        private const val REVEAL_FALLBACK_DELAY = 300L
 
         /** 预览窗口的预期总宽度（每张缩略图卡片等宽并排）。 */
         fun previewWidthPx(context: Context, count: Int): Int {
@@ -69,6 +71,7 @@ class TaskPreviewWindow(
     private var loadToken = 0
     private var liveActive = false
     private var lastHoverInside = false
+    private var revealed = false
 
     // 不抢焦点，避免 hover 预览把当前应用焦点顶掉
     override fun extraWindowFlags(): Int = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -150,7 +153,8 @@ class TaskPreviewWindow(
         }
 
         content.alpha = 0f
-        content.animate().alpha(1f).setDuration(FADE_IN_DURATION).start()
+        // 淡入由 reveal() 在 DockAppsLayout 校正完窗口位置后触发，避免出现在错误位置再跳动。
+        handler.postDelayed({ reveal() }, REVEAL_FALLBACK_DELAY)
         content.post {
             val location = IntArray(2)
             content.getLocationOnScreen(location)
@@ -161,6 +165,17 @@ class TaskPreviewWindow(
                         " screenPos=(${location[0]},${location[1]}) cards=${holders.size}"
             )
         }
+    }
+
+    /** 位置校正完成后淡入。重复调用无副作用。 */
+    fun reveal() {
+        if (revealed) {
+            return
+        }
+        revealed = true
+        val content = mContentView ?: return
+        content.alpha = 0f
+        content.animate().alpha(1f).setDuration(FADE_IN_DURATION).start()
     }
 
     /**
