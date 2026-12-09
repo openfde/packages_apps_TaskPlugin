@@ -27,6 +27,8 @@ object HostDesktopMode {
     private const val REASON_CLASS =
         "com.android.wm.shell.shared.desktopmode.DesktopTaskToFrontReason"
     private const val DESKTOP_MODE_CLASS = "com.android.wm.shell.desktopmode.api.IDesktopMode"
+    private const val CUSTOM_RECENTS_CLASS =
+        "com.android.quickstep.views.customrecents.CustomRecentsRootView"
 
     // 兼容旧 Launcher APK：它自带一份 IDesktopMode 接口，可能没有新增的动画目标方法。
     // 这种情况下改用广播把数据发给 Shell，不需要重新编译 Launcher3。
@@ -52,6 +54,8 @@ object HostDesktopMode {
     private var updateDockIconBoundsMethod: Method? = null
     private var setMinimizeAnimationTargetMethod: Method? = null
     private var toFrontReason: Any? = null
+    private var isRecentsOverviewActiveMethod: Method? = null
+    private var dismissRecentsOverviewMethod: Method? = null
 
     @Synchronized
     fun init(context: Context) {
@@ -138,6 +142,15 @@ object HostDesktopMode {
             }
         } catch (t: Throwable) {
             Log.w(TAG, "resolve minimizeDesktopApp failed, interface=${desktopModeField?.type}", t)
+        }
+
+        // 7) 宿主 CustomRecentsRootView 状态查询与退出桥接（用于 Dock 操作冲突前先退出概览）
+        try {
+            val recentsClass = hostLoader.loadClass(CUSTOM_RECENTS_CLASS)
+            isRecentsOverviewActiveMethod = recentsClass.getMethod("isOverviewActive")
+            dismissRecentsOverviewMethod = recentsClass.getMethod("dismissOverviewForDockAction")
+        } catch (t: Throwable) {
+            Log.i(TAG, "CustomRecentsRootView bridge unavailable: ${t.message}")
         }
 
         initialized = showDesktopAppMethod != null || minimizeDesktopAppMethod != null
@@ -320,6 +333,31 @@ object HostDesktopMode {
             }
         Log.d(TAG, "broadcast bounds display=$displayId packages=${names.size} tasks=${taskIds.size}")
         return sendBroadcast(context, intent)
+    }
+
+    /** 查询宿主自定义 Recents 概览是否正在显示。 */
+    fun isRecentsOverviewActive(): Boolean {
+        val method = isRecentsOverviewActiveMethod ?: return false
+        return try {
+            (method.invoke(null) as? Boolean) == true
+        } catch (t: Throwable) {
+            Log.w(TAG, "isRecentsOverviewActive failed", t)
+            false
+        }
+    }
+
+    /**
+     * 若宿主自定义 Recents 概览正在显示，则立即退出概览并返回 true；
+     * 供 Dock 在执行可能与概览冲突的操作（左键点应用/右键菜单等）之前调用。
+     */
+    fun dismissRecentsOverviewIfActive(): Boolean {
+        val method = dismissRecentsOverviewMethod ?: return false
+        return try {
+            (method.invoke(null) as? Boolean) == true
+        } catch (t: Throwable) {
+            Log.w(TAG, "dismissRecentsOverviewIfActive failed", t)
+            false
+        }
     }
 
     private fun sendBroadcast(context: Context, intent: Intent): Boolean =

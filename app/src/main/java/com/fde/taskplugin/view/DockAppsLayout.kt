@@ -160,6 +160,10 @@ constructor(
         private const val PREVIEW_HIDE_DELAY = 220L
         private const val PREVIEW_EDGE_MARGIN = 8
         private const val PREVIEW_BOTTOM_GAP = 6
+        /** dock 图标左右各一份 dock_icon_margin */
+        private const val DOCK_ICON_MARGIN_COUNT = 2
+        /** 用来给“窗口布局完成后校正预览位置”兜底的最大重试次数 */
+        private const val PREVIEW_ALIGN_MAX_RETRY = 5
         /** dock 自动缩小的下限（与 FDE 设置里 dock 缩放的最小值 0.5 一致） */
         private const val MIN_DOCK_SCALE = 0.5f
         private const val DOCK_BOUNDS_REPORT_DELAY_MS = 80L
@@ -380,10 +384,7 @@ constructor(
         Log.d(TAG, "onTouchEvent() called with: e = $e")
         if(e?.buttonState == MotionEvent.BUTTON_SECONDARY && e.action == MotionEvent.ACTION_DOWN){
             dismissTaskPreview()
-            dockAppAdapter?.makeListContextWindowAt(
-                e.rawX.toInt(),
-                null
-            )
+            dockAppAdapter?.makeListContextWindowAt(e.rawX.toInt(), null)
             return true
         }
         return super.onTouchEvent(e)
@@ -426,7 +427,6 @@ constructor(
     fun initApps(dockScaleFactor: Float) {
         dismissTaskPreview()
         requestedDockScaleFactor = dockScaleFactor
-        this.dockScaleFactor = dockScaleFactor
         overviewProvider?.provideAppsWithFilterAsync(TYPE_ALL, null)
 //        val provideApps = overviewProvider?.provideAppsWithFilterAsync(TYPE_ALL, null)
 //        if (provideApps != null) {
@@ -438,6 +438,11 @@ constructor(
         tasks.clear()
         tasks.addAll(dockProvider.persistDockApps)
         appendFixedTasks()
+        // 先按最终图标数量算出实际生效的缩放，保证第一次 bind 的图标尺寸就是最终尺寸。
+        // 之前只在 updateNaviWidth() 里改 dockScaleFactor：RecyclerView 初始化时已经按
+        // requested 尺寸 bind 过，第二次增量通知在布局/数据刷新过程中可能被吞掉，宽 dock
+        // 上就会看到图标比底板大一圈，直到取消固定触发整表重绑才恢复。
+        this.dockScaleFactor = computeDockScale(tasks.size)
         // initApps 会在切换壁纸/显示配置变化/宿主重建任务栏时重复调用。ItemDecoration
         // 一旦重复 add 会叠加 getItemOffsets 的右侧间距，分隔线后就会空出 n*10px
         // 的空白，所以整个 dock 生命周期内只挂一次。
@@ -445,7 +450,7 @@ constructor(
             itemDecoration = DockAppItemDecoration(this)
             addItemDecoration(itemDecoration!!)
         }
-        dockAppAdapter?.dockScaleFactor = dockScaleFactor
+        dockAppAdapter?.dockScaleFactor = this.dockScaleFactor
         dockAppAdapter?.setData(tasks)
         dockAppAdapter?.listener = this
         dockAppAdapter?.notifyDataSetChangedWapper()
@@ -698,6 +703,9 @@ constructor(
             }
             return
         }
+        if (hovered && HostDesktopMode.isRecentsOverviewActive()) {
+            return
+        }
         if (!canShowTaskPreview(taskInfo)) {
             Log.d(TAG, "onDockItemHover enter: cannot show preview for ${taskInfo.program}")
             return
@@ -743,26 +751,29 @@ constructor(
 
         val location = IntArray(2)
         anchor.getLocationOnScreen(location)
+        val anchorTop = location[1]
         val previewWidth = TaskPreviewWindow.previewWidthPx(context, previewTasks.size)
         val screenWidth = ScreenSizeUtils.getInstance(context).screenWidth
         val screenHeight = ScreenSizeUtils.getInstance(context).screenHeight
         var x = location[0] + anchor.width / 2 - previewWidth / 2
         val maxX = screenWidth - previewWidth - PREVIEW_EDGE_MARGIN
         x = x.coerceIn(PREVIEW_EDGE_MARGIN, maxX.coerceAtLeast(PREVIEW_EDGE_MARGIN))
-        // Gravity.BOTTOM 的 y 是相对窗口可用区域底边的偏移。taskbar 是导航栏，
-        // 其他窗口的可用区域底边在 taskbar 顶部，而不是屏幕底部。
+        // Gravity.BOTTOM 的 y 是相对“窗口可用区域底边”的偏移。taskbar 作为导航栏时，
+        // 这个底边到底是 taskbar 顶部还是屏幕底部，取决于窗口 type/insets 配置，单靠这里
+        // 推算会整整差出一个 taskbar 高度（缩略图离 dock 过远）。这里先给一个估算值，
+        // 等窗口真正布局出来后由 alignPreviewAboveDock() 按屏幕坐标校正。
         val rootLocation = IntArray(2)
         anchor.rootView.getLocationOnScreen(rootLocation)
         val rootBottom = rootLocation[1] + anchor.rootView.height
         val frameBottom = if (rootBottom >= screenHeight - 2) rootLocation[1] else screenHeight
         val gap = Utils.dpToPx(context, PREVIEW_BOTTOM_GAP)
-        val bottomOffset = (frameBottom - (location[1] - gap)).coerceAtLeast(0)
+        val bottomOffset = (frameBottom - (anchorTop - gap)).coerceAtLeast(0)
         Log.d(
             TAG,
             "showTaskPreview app=${taskInfo.program} id=${taskInfo.id} windows=${previewTasks.size}" +
-                    " anchor=${location[0]},${location[1]} ${anchor.width}x${anchor.height}" +
+                    " anchor=${location[0]},$anchorTop ${anchor.width}x${anchor.height}" +
                     " screen=${screenWidth}x$screenHeight rootTop=${rootLocation[1]}" +
-                    " frameBottom=$frameBottom x=$x bottom=$bottomOffset"
+                    " frameBottom=$frameBottom x=$x bottom=$bottomOffset gap=$gap"
         )
 
         val window = TaskPreviewWindow(
@@ -808,6 +819,7 @@ constructor(
             window.showPopupWindow()
             taskPreviewWindow = window
             previewTaskInfo = taskInfo
+            alignPreviewAboveDock(window, anchorTop, gap)
             Log.d(
                 TAG,
                 "showTaskPreview shown=${window.isShowing()}" +
@@ -815,6 +827,44 @@ constructor(
             )
         } catch (t: Throwable) {
             Log.e(TAG, "showTaskPreview failed", t)
+        }
+    }
+
+    /**
+     * 预览窗口显示后，按真实屏幕坐标校正它的垂直位置：底边固定在 dock item 顶部上方 gap 处。
+     *
+     * 不依赖 Gravity.BOTTOM 的 y 到底是相对屏幕底边还是 taskbar 顶部（不同 window type /
+     * inset 配置结果不同），也不用猜测可见区域底边。窗口在第一次布局完成前保持透明，
+     * 校正后再淡入，避免看到跳动。
+     */
+    private fun alignPreviewAboveDock(window: TaskPreviewWindow, anchorTop: Int, gap: Int, retry: Int = 0) {
+        val content = window.getContentView() ?: return
+        content.post {
+            if (taskPreviewWindow !== window || !window.isShowing()) {
+                return@post
+            }
+            if (content.height <= 0) {
+                if (retry < PREVIEW_ALIGN_MAX_RETRY) {
+                    alignPreviewAboveDock(window, anchorTop, gap, retry + 1)
+                } else {
+                    window.reveal()
+                }
+                return@post
+            }
+            val loc = IntArray(2)
+            content.getLocationOnScreen(loc)
+            val currentBottom = loc[1] + content.height
+            val desiredBottom = anchorTop - gap
+            val delta = currentBottom - desiredBottom
+            if (delta != 0) {
+                Log.d(
+                    TAG,
+                    "alignPreviewAboveDock anchorTop=$anchorTop contentBottom=$currentBottom" +
+                            " desiredBottom=$desiredBottom shift=$delta"
+                )
+                window.shiftVertically(delta)
+            }
+            window.reveal()
         }
     }
 
@@ -878,6 +928,32 @@ constructor(
     }
 
 
+    /**
+     * 计算 dock 实际生效的缩放：用户设置的 dock_scale 放不下时按可用宽度等比缩小。
+     *
+     * 宽度只统计真实占用的部分：每个图标左右各一份 dock_icon_margin，加上固定任务组
+     * 前的分隔线、dock 两侧留白。之前按 4 份 margin 预留，34 个图标明明 1804px 就能放下
+     * （可用 1881px），却会被缩到 81.6%，整条 dock 和图标都被压小。
+     */
+    private fun computeDockScale(count: Int): Float {
+        val res = context.resources
+        val screen = ScreenSizeUtils.getInstance(context)
+        screen.refresh(context)
+        val maxWidth = (screen.screenWidth * 0.98f).toInt()
+        val baseIcon = res.getDimension(R.dimen.dock_icon_width)
+        if (count <= 0 || baseIcon <= 0f) {
+            return requestedDockScaleFactor
+        }
+        val iconMargin =
+            res.getDimensionPixelSize(R.dimen.dock_icon_margin) * DOCK_ICON_MARGIN_COUNT
+        val groupMargin = res.getDimensionPixelSize(R.dimen.dock_group_margin) * 2
+        val dockWidthMargin = res.getDimensionPixelSize(R.dimen.dock_width_margin)
+        val divider = if (hasFixedDockTasks()) DockAppItemDecoration.DIVIDER_WIDTH else 0
+        val fitScale = (maxWidth - groupMargin - dockWidthMargin - divider - count * iconMargin)
+            .toFloat() / count / baseIcon
+        return minOf(requestedDockScaleFactor, fitScale).coerceAtLeast(MIN_DOCK_SCALE)
+    }
+
     fun updateNaviWidth(count :Int){
         val windowRoot = navi ?: return
         val res = context?.resources ?: return
@@ -891,28 +967,28 @@ constructor(
         val maxHeight = screen.screenHeight
 
         val baseItemWidth = res.getDimension(R.dimen.dock_icon_width)
-        val itemMargin = res.getDimension(R.dimen.dock_icon_margin).toInt() * 4
-        val groupMargin = res.getDimension(R.dimen.dock_group_margin).toInt() * 2
-        val dockWidthMargin = res.getDimension(R.dimen.dock_width_margin).toInt()
+        val itemMargin =
+            res.getDimensionPixelSize(R.dimen.dock_icon_margin) * DOCK_ICON_MARGIN_COUNT
+        val groupMargin = res.getDimensionPixelSize(R.dimen.dock_group_margin) * 2
+        val dockWidthMargin = res.getDimensionPixelSize(R.dimen.dock_width_margin)
+        val divider = if (hasFixedDockTasks()) DockAppItemDecoration.DIVIDER_WIDTH else 0
 
         // 图标太多时自动缩小，保证整条 dock 都处于屏幕范围内。
-        var scale = requestedDockScaleFactor
-        if (count > 0 && baseItemWidth > 0f) {
-            val fitScale = (maxWidth - groupMargin - dockWidthMargin - count * itemMargin)
-                .toFloat() / count / baseItemWidth
-            if (fitScale < scale) {
-                scale = fitScale
-            }
-        }
-        scale = scale.coerceAtLeast(MIN_DOCK_SCALE)
+        val scale = computeDockScale(count)
         if (scale != dockScaleFactor) {
             dockScaleFactor = scale
             dockAppAdapter?.dockScaleFactor = scale
-            dockAppAdapter?.notifyDataSetChangedWapper()
+            // 尺寸变化必须整表重绑：DiffUtil 只对签名变化的 item 通知，通知如果发生在
+            // RecyclerView 布局/数据刷新过程中可能被吞掉，图标就会保留旧尺寸。
+            if (isComputingLayout) {
+                post { dockAppAdapter?.forceRefreshAll() }
+            } else {
+                dockAppAdapter?.forceRefreshAll()
+            }
         }
 
         val itemWidth = (baseItemWidth * scale + 0.5f).toInt()
-        val width = (count * (itemWidth + itemMargin) + groupMargin + dockWidthMargin)
+        val width = (count * (itemWidth + itemMargin) + groupMargin + dockWidthMargin + divider)
             .coerceIn(0, maxWidth)
         val height = (res.getDimension(R.dimen.dock_app_layout_height) * scale + 0.5f)
             .toInt().coerceIn(0, maxHeight)
@@ -927,7 +1003,7 @@ constructor(
             params.width = width
             params.height = height
             Log.d(TAG, "$this updateNaviWidth: display=$displayId count=$count " +
-                "width=$width height=$height scale=$scale")
+                "width=$width height=$height scale=$scale icon=$itemWidth")
             if (windowRoot.isAttachedToWindow) {
                 windowManager.updateViewLayout(windowRoot, params)
             }
@@ -940,7 +1016,7 @@ constructor(
             params.width = ViewGroup.LayoutParams.MATCH_PARENT
             params.height = height
             Log.d(TAG, "$this updateNaviWidth: display=$displayId type=${params.type} " +
-                "count=$count width=$width height=$height scale=$scale " +
+                "count=$count width=$width height=$height scale=$scale icon=$itemWidth " +
                 "screen=${screen.screenWidth}x${screen.screenHeight} panel=full")
             if (windowRoot.isAttachedToWindow) {
                 windowManager.updateViewLayout(windowRoot, params)
@@ -1064,6 +1140,24 @@ constructor(
                 return
             }
         }
+        if (!ACTION_SHOW_RECENTS.equals(taskInfo.action) &&
+            HostDesktopMode.dismissRecentsOverviewIfActive()
+        ) {
+            // 概览态点击 Dock 非 Recents 图标：先退出概览，等转场落稳后再继续执行原操作；
+            // 若点击的是运行中应用图标，按切到前台(show)处理而非最小化。
+            val effectiveAction =
+                if (action == resources.getString(R.string.minimize)) {
+                    resources.getString(R.string.show)
+                } else {
+                    action
+                }
+            postDelayed({ performItemClick(effectiveAction, taskInfo) }, 120L)
+            return
+        }
+        performItemClick(action, taskInfo)
+    }
+
+    private fun performItemClick(action: String?, taskInfo: TaskInfo) {
         when(action){
             resources.getString(R.string.exit) ->{
                 activityManager.moveTaskToBack(false, taskInfo.id)

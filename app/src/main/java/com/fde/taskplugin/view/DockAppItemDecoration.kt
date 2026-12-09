@@ -12,6 +12,11 @@ import com.fde.taskplugin.R
 
 class DockAppItemDecoration(private val classify: AppClassify) : ItemDecoration() {
 
+    companion object {
+        /** 固定任务组前面的分隔线宽度（px）。dock 宽度计算必须把它算进去。 */
+        const val DIVIDER_WIDTH = 10
+    }
+
     private val TAG: String = "DockAppItemDecoration"
 
     override fun onDraw(c: Canvas, parent: RecyclerView, state: RecyclerView.State) {
@@ -56,7 +61,7 @@ class DockAppItemDecoration(private val classify: AppClassify) : ItemDecoration(
 
     private fun getDividerSize(position: Int, parent: RecyclerView?): Int {
         if(parent != null && hasDivider(position, parent)){
-            return 10
+            return DIVIDER_WIDTH
         } else {
             return 0
         }
