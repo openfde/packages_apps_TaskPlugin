@@ -188,6 +188,8 @@ constructor(
                     startDragToLauncher(appData, holder.iconIV)
                     true
                 }
+            } else {
+                holder.clickView?.setOnLongClickListener(null)
             }
             holder.itemView.isFocusable = true
             holder.itemView.isClickable = true
@@ -311,9 +313,10 @@ constructor(
             val uninstallTv: TextView? = contextWindow?.getContentView()?.findViewById<TextView>(R.id.uninstall_tv)
             val root: LinearLayout? = contextWindow?.getContentView()?.findViewById<LinearLayout>(R.id.root)
             val contexLl: LinearLayout? = contextWindow?.getContentView()?.findViewById<LinearLayout>(R.id.contex_ll)
-            contextWindow?.enterView?.background = null
+            // Selection lives on the overview, not the menu window. Recreating the menu
+            // drops enterView, which left every previously right-clicked icon highlighted.
             contextWindow?.enterView = v
-            contextWindow?.enterView?.setBackgroundResource(R.drawable.round_rect_20dp)
+            appOverviewWindow?.showContextAnchor(v)
 //            Utils.setBackgroundBlurRadius(root, 40)
             if(isSystem || isLinuxApp){
                 divide?.visibility = View.GONE
@@ -433,6 +436,7 @@ constructor(
             val intent = Intent().apply {
                 action = Intent.ACTION_MAIN
                 setPackage(appData.packageName)
+                putExtra("appName", appData.name)
             }
             val clipData = ClipData(
                 "",

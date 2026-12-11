@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.graphics.Insets
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
@@ -1001,7 +1002,9 @@ constructor(
             params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             params.x = 0
             params.width = width
-            params.height = height
+            // Rotation-specific params keep the default taskbar height. The visible frame uses
+            // those, so a taller dock was clipped at the screen bottom and lost its gap.
+            syncDockWindowFrame(params, height)
             Log.d(TAG, "$this updateNaviWidth: display=$displayId count=$count " +
                 "width=$width height=$height scale=$scale icon=$itemWidth")
             if (windowRoot.isAttachedToWindow) {
@@ -1014,7 +1017,7 @@ constructor(
             params.gravity = Gravity.BOTTOM
             params.x = 0
             params.width = ViewGroup.LayoutParams.MATCH_PARENT
-            params.height = height
+            syncDockWindowFrame(params, height)
             Log.d(TAG, "$this updateNaviWidth: display=$displayId type=${params.type} " +
                 "count=$count width=$width height=$height scale=$scale icon=$itemWidth " +
                 "screen=${screen.screenWidth}x${screen.screenHeight} panel=full")
@@ -1033,6 +1036,31 @@ constructor(
                 dockParams.rightMargin = 0
                 dockView.layoutParams = dockParams
             }
+        }
+    }
+
+    /**
+     * The taskbar window's on-screen height comes from [WindowManager.LayoutParams.paramsForRotation]
+     * and the navigation-bar inset, not from the base height. Keep both in step with the scaled
+     * dock so the layout's bottom margin stays inside the screen.
+     */
+    private fun syncDockWindowFrame(params: WindowManager.LayoutParams, height: Int) {
+        params.height = height
+        applyDockBottomInset(params, height)
+        params.paramsForRotation?.forEach { rotation ->
+            if (rotation != null && (rotation.gravity and Gravity.BOTTOM) == Gravity.BOTTOM) {
+                rotation.height = height
+                applyDockBottomInset(rotation, height)
+            }
+        }
+    }
+
+    private fun applyDockBottomInset(params: WindowManager.LayoutParams, height: Int) {
+        val providers = params.providedInsets ?: return
+        for (provider in providers) {
+            val size = provider.insetsSize ?: continue
+            if (size.bottom <= 0) continue
+            provider.setInsetsSize(Insets.of(size.left, size.top, size.right, height))
         }
     }
 

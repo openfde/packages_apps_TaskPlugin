@@ -60,6 +60,8 @@ class AppOverviewWindow(
 
     var contextWindow: AbsTopPopWindow ?= null
     var focusView: View ?= null
+    /** Icon currently showing the right-click selection background. Only one at a time. */
+    private var contextAnchorView: View? = null
     private var dismissing = false
     /**
      * Only the primary display's overview participates in the launcher's APP_OVERVIEW state.
@@ -169,6 +171,7 @@ class AppOverviewWindow(
             }
 
             override fun afterTextChanged(s: Editable?) {
+                searchEt?.isCursorVisible = !s.isNullOrEmpty()
                 filterApps(s.toString(), 100)
             }
         })
@@ -176,6 +179,8 @@ class AppOverviewWindow(
 
         searchEt?.setOnFocusChangeListener { v, hasFocus ->
             if(hasFocus){
+                // Empty field stays focused for typing, but the caret stays hidden until text appears.
+                searchEt?.isCursorVisible = !searchEt?.text.isNullOrEmpty()
                 if(getContentView()?.findViewById<View>(R.id.search_iv)?.layoutParams == null){
                     return@setOnFocusChangeListener
                 }
@@ -197,7 +202,9 @@ class AppOverviewWindow(
                 searchEt?.getText()?.clear();
             }
         }
+        // Stay focused so hardware keys type into the field. Caret blinks only after input starts.
         searchEt?.requestFocus()
+        searchEt?.isCursorVisible = !searchEt?.text.isNullOrEmpty()
         searchEt?.setOnKeyListener { v, keyCode, event ->
             if(keyCode == KEYCODE_TAB && event.action == KeyEvent.ACTION_DOWN){
                 return@setOnKeyListener true
@@ -427,6 +434,19 @@ class AppOverviewWindow(
         anim.start()
     }
 
+    fun showContextAnchor(anchor: View) {
+        if (contextAnchorView !== anchor) {
+            contextAnchorView?.background = null
+            contextAnchorView = anchor
+        }
+        anchor.setBackgroundResource(R.drawable.round_rect_20dp)
+    }
+
+    fun clearContextAnchor() {
+        contextAnchorView?.background = null
+        contextAnchorView = null
+    }
+
     fun destroy(){
         super.dismiss()
         if (overlayVisibleNotified) {
@@ -435,6 +455,7 @@ class AppOverviewWindow(
         }
         filterApps(null, 0)
         focusView = null
+        clearContextAnchor()
         contextWindow?.dismissImmediately()
         contextWindow = null
     }

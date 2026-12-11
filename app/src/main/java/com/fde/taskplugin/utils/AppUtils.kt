@@ -14,9 +14,13 @@ import android.os.Build
 import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.fde.taskplugin.AppTask
 import com.fde.taskplugin.GlobalSystemUIContext
 import com.fde.taskplugin.Log
+import com.fde.taskplugin.R
 import com.fde.taskplugin.data.App
 import com.fde.taskplugin.data.AppData
 import java.io.*
@@ -322,49 +326,55 @@ object AppUtils {
         mContext?.startActivity(uninstallIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    public fun createShortcut(mContext: Context, app: AppData) {
-        val packageName = app.packageName ?: return
-        val hostContext = runCatching { GlobalSystemUIContext.getContext() }.getOrNull()
-        if (hostContext == null) {
-            Log.e(TAG, "createShortcut: host context not initialized")
-            return
-        }
-        if (hostContext.packageManager.getLaunchIntentForPackage(packageName) == null) {
-            Log.e(TAG, "createShortcut: no launch intent for $packageName")
-            return
-        }
-        Log.d(
-            TAG,
-            "createShortcut: host=${hostContext.packageName}" +
-                    ", app=${hostContext.applicationContext?.javaClass?.name}"
-        )
-
-        // 与 Launcher 在应用安装完成后自动添加桌面图标使用的是同一套流程：
-        // SessionCommitReceiver -> ItemInstallQueue.queueItem(
-        //     new SerializedItemItem(packageName, user))
-        // 由 Launcher 自己寻找空位并添加图标，不会弹出固定快捷方式的确认界面。
-        try {
-            val hostLoader = loadHostClassLoader(hostContext)
-            if (hostLoader == null) {
-                Log.e(TAG, "createShortcut: host class loader not found")
-                return
-            }
-            val queueClass =
-                hostLoader.loadClass("com.android.launcher3.model.ItemInstallQueue")
-            val itemClass =
-                hostLoader.loadClass("com.android.launcher3.model.SerializedItemItem")
-
-            val singleton = queueClass.getField("INSTANCE").get(null)
-            val queue = singleton.javaClass.getMethod("get", Context::class.java)
-                .invoke(singleton, hostContext)
-            val user = android.os.Process.myUserHandle()
-            val item = itemClass.getConstructor(String::class.java, UserHandle::class.java)
-                .newInstance(packageName, user)
-            queueClass.getMethod("queueItem", itemClass).invoke(queue, item)
-            Log.d(TAG, "createShortcut: queued $packageName for user $user")
-        } catch (t: Throwable) {
-            Log.e(TAG, "createShortcut: queue install failed: ${t.message}")
-        }
+    public fun createShortcut(context: Context, app: AppData) {
+        Log.d(TAG, "createShortcut() called with: app = [${app.name}]  packageName = [${app.packageName}]")
+        val inte = Intent("com.android.launcher3.action.ADD_SHORT_CUT")
+        inte.putExtra("packageName", app.packageName!!)
+        inte.putExtra("appName", app.name!!)
+        inte.setPackage("com.android.launcher3")
+        context.sendBroadcast(inte)
+//        val packageName = app.packageName ?: return
+//        val hostContext = runCatching { GlobalSystemUIContext.getContext() }.getOrNull()
+//        if (hostContext == null) {
+//            Log.e(TAG, "createShortcut: host context not initialized")
+//            return
+//        }
+//        if (hostContext.packageManager.getLaunchIntentForPackage(packageName) == null) {
+//            Log.e(TAG, "createShortcut: no launch intent for $packageName")
+//            return
+//        }
+//        Log.d(
+//            TAG,
+//            "createShortcut: host=${hostContext.packageName}" +
+//                    ", app=${hostContext.applicationContext?.javaClass?.name}"
+//        )
+//
+//        // 与 Launcher 在应用安装完成后自动添加桌面图标使用的是同一套流程：
+//        // SessionCommitReceiver -> ItemInstallQueue.queueItem(
+//        //     new SerializedItemItem(packageName, user))
+//        // 由 Launcher 自己寻找空位并添加图标，不会弹出固定快捷方式的确认界面。
+//        try {
+//            val hostLoader = loadHostClassLoader(hostContext)
+//            if (hostLoader == null) {
+//                Log.e(TAG, "createShortcut: host class loader not found")
+//                return
+//            }
+//            val queueClass =
+//                hostLoader.loadClass("com.android.launcher3.model.ItemInstallQueue")
+//            val itemClass =
+//                hostLoader.loadClass("com.android.launcher3.model.SerializedItemItem")
+//
+//            val singleton = queueClass.getField("INSTANCE").get(null)
+//            val queue = singleton.javaClass.getMethod("get", Context::class.java)
+//                .invoke(singleton, hostContext)
+//            val user = android.os.Process.myUserHandle()
+//            val item = itemClass.getConstructor(String::class.java, UserHandle::class.java)
+//                .newInstance(packageName, user)
+//            queueClass.getMethod("queueItem", itemClass).invoke(queue, item)
+//            Log.d(TAG, "createShortcut: queued $packageName for user $user")
+//        } catch (t: Throwable) {
+//            Log.e(TAG, "createShortcut: queue install failed: ${t.message}")
+//        }
     }
 
     /**
