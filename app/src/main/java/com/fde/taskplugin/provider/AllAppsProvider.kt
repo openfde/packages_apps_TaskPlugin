@@ -43,14 +43,26 @@ class AllAppsProvider (context: Context, val updater: OverviewAppsUpdater?) : Ap
         appLoaderTask.postSart()
     }
 
+    /** Reload without changing the search keyword currently applied on the handler. */
+    fun reload() {
+        Log.d(TAG, "reload()")
+        appLoaderTask.postSart()
+    }
+
 
     class H(private val updater: OverviewAppsUpdater?, private val providerResult: MutableList<AppData>) : Handler(){
         var filter:String = ""
         val apps: MutableList<AppData> = ArrayList()
+        private var appliedToken = 0
 
         override fun handleMessage(msg: Message) {
             when (msg.what){
                 HandlerConstant.H_LOAD_SUCCEED -> {
+                    if (msg.arg1 < appliedToken) {
+                        Log.d(TAG, "ignore stale app list token=${msg.arg1} applied=$appliedToken")
+                        return
+                    }
+                    appliedToken = msg.arg1
                     val appData = msg.obj as List<AppData>
                     providerResult.clear()
                     providerResult.addAll(appData)

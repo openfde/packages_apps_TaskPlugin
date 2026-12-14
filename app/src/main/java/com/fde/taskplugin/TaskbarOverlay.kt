@@ -189,6 +189,9 @@ class TaskbarOverlay : TaskbarPlugin, UninstallReceiver.AppUninstallListener {
     }
 
     override fun onInstall(packageName: String?) {
+        for (i in 0 until taskbarInstances.size()) {
+            taskbarInstances.valueAt(i).onInstall(packageName)
+        }
     }
 
     /** setup() 传入的是某个 display 的 taskbar 根视图，这里取它所属的 displayId。 */
@@ -565,6 +568,10 @@ class TaskbarOverlay : TaskbarPlugin, UninstallReceiver.AppUninstallListener {
 
         fun onUninstall(packageName: String) {
             dockAppsLayout?.onUninstall(packageName)
+        }
+
+        fun onInstall(packageName: String?) {
+            dockAppsLayout?.onInstall(packageName)
         }
 
         fun dismissPopups() {
