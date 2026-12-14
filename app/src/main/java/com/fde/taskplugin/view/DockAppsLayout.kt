@@ -1260,9 +1260,11 @@ constructor(
     }
 
     private fun showAppsOverview() {
-//        overviewProvider.provideAppsWithFilterAsync(TYPE_ALL, null)
         makeOverviewWinow()
         if(appOverviewWindow?.isShowing() != true){
+            // The grid paints the cached list immediately; this reload replaces it once
+            // LauncherApps includes packages that were installed since the last scan.
+            overviewProvider?.provideAppsWithFilterAsync(TYPE_ALL, null)
             appOverviewWindow?.showPopupWindow()
             if (dockAppAdapter?.getTopTaskId() != -1){
                 launcherResumeFlag = true
@@ -1336,7 +1338,8 @@ constructor(
     }
 
     override fun onInstall(packageName: String?) {
-
+        Log.d(TAG, "onInstall() packageName=$packageName")
+        overviewProvider?.reload()
     }
 
     fun dimissWindow() {

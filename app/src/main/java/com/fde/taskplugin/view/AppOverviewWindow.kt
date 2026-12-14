@@ -476,11 +476,15 @@ class AppOverviewWindow(
     }
 
     fun updateAppList(apps: MutableList<AppData>) {
+        val currentPage = appsVp?.currentItem ?: 0
         this.apps.clear()
         this.apps.addAll(apps)
         appPages = apps.chunked(NUMBER_OF_COLUMNS * div) as MutableList<MutableList<AppData>>
         appsVp?.adapter = AppsPagerAdapter(appPages, this)
-        appsVp?.adapter?.notifyDataSetChanged()
+        val lastPage = max(0, appPages.size - 1)
+        if (currentPage > 0) {
+            appsVp?.setCurrentItem(minOf(currentPage, lastPage), false)
+        }
         updateChannel()
     }
 

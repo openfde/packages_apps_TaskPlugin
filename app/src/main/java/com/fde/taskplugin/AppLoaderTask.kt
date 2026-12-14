@@ -49,28 +49,46 @@ class AppLoaderTask(context: Context?, target: Handler?) : Runnable {
             return
         }
         val token = ++loadToken
-        getLinuxApps(false, 1, token)
+        // Scan Android apps before the Linux request starts. The HTTP callback used to
+        // publish whatever loaderAndroidApps held at that moment, which was still the
+        // previous generation, and that stale snapshot then overwrote the new list.
         getAndroidAppsSync()
-        sendAllApps()
+        if (stopped || token != loadToken) {
+            return
+        }
+        getLinuxApps(false, 1, token)
+        sendAllApps(token)
     }
 
-    private fun sendAllApps() {
+    private fun sendAllApps(token: Int) {
         val merged: MutableList<AppData>
         synchronized(lock) {
+            if (token != loadToken) {
+                Log.d(TAG, "sendAllApps() ignored stale token = $token, loadToken = $loadToken")
+                return
+            }
             merged = ArrayList(loaderAndroidApps.size + loaderLinuxApps.size)
             merged.addAll(loaderAndroidApps)
             merged.addAll(loaderLinuxApps)
         }
         merged.sortWith { appDataOne: AppData, appDataTwo: AppData ->
-            appDataOne.name!!.compareTo(
-                appDataTwo.name!!,
-            )
+            (appDataOne.name ?: "").compareTo(appDataTwo.name ?: "")
         }
-        allApps.clear()
-        allApps.addAll(merged)
+        // Copy before posting. allApps is reused by the next load, so a message that
+        // still points at it observes that later clear()/addAll() instead of this result.
+        val snapshot = ArrayList(merged)
+        synchronized(lock) {
+            if (token != loadToken) {
+                Log.d(TAG, "sendAllApps() dropped after sort: token = $token, loadToken = $loadToken")
+                return
+            }
+            allApps.clear()
+            allApps.addAll(snapshot)
+        }
         val msg = Message.obtain()
         msg.what = HandlerConstant.H_LOAD_SUCCEED
-        msg.obj = allApps
+        msg.arg1 = token
+        msg.obj = snapshot
         val target = target
         target?.sendMessage(msg)
     }
@@ -152,10 +170,13 @@ class AppLoaderTask(context: Context?, target: Handler?) : Runnable {
                         linuxApps.add(appData)
                     }
                     synchronized(lock) {
+                        if (token != loadToken) {
+                            return
+                        }
                         loaderLinuxApps.clear()
                         loaderLinuxApps.addAll(linuxApps)
                     }
-                    sendAllApps()
+                    sendAllApps(token)
                 }
             })
     }
