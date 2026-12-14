@@ -60,6 +60,7 @@
                     style="@style/textInputEditTextStyle"
                     android:textColorHint="#59FFFFFF"
                     android:background="@null"
+                    android:cursorVisible="false"
                     android:singleLine="true"
                     android:layout_gravity="center_vertical"
                     />
