@@ -6,6 +6,7 @@
     >
 
     <LinearLayout
+        android:id="@+id/task_preview_item_title_bar"
         android:layout_width="match_parent"
         android:layout_height="24dp"
         android:orientation="horizontal"

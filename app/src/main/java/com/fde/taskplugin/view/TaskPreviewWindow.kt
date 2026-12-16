@@ -124,6 +124,7 @@ class TaskPreviewWindow(
             }
             item.layoutParams = lp
 
+            val titleBar = item.findViewById<View>(R.id.task_preview_item_title_bar)
             val title = item.findViewById<TextView>(R.id.task_preview_item_title)
             val close = item.findViewById<ImageView>(R.id.task_preview_item_close)
             val container = item.findViewById<FrameLayout>(R.id.task_preview_item_thumb_container)
@@ -132,8 +133,11 @@ class TaskPreviewWindow(
             val loading = item.findViewById<ProgressBar>(R.id.task_preview_item_loading)
 
             title.text = task.label ?: task.program
-            title.visibility = if (multiple) View.VISIBLE else View.GONE
-            close.visibility = if (multiple) View.VISIBLE else View.GONE
+            // 单窗口时外层已经有应用名和关闭按钮，这行标题栏藏掉子 View 后仍占 24dp，会在缩略图上方留白
+            titleBar.visibility = if (multiple) View.VISIBLE else View.GONE
+            if (!multiple) {
+                (container.layoutParams as LinearLayout.LayoutParams).topMargin = 0
+            }
             placeholder.setImageDrawable(task.icon)
             thumb.maxHeight = maxThumbHeight
 
