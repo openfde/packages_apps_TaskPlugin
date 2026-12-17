@@ -1,5 +1,7 @@
 package com.fde.taskplugin.view
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
@@ -27,6 +29,8 @@ class DockIconView @JvmOverloads constructor(
         private const val TAG = "DockIconView"
     }
 
+    private var releaseAnimator: AnimatorSet? = null
+
     init {
         isClickable = true
 
@@ -49,9 +53,26 @@ class DockIconView @JvmOverloads constructor(
         }
     }
 
+    private fun cancelRunningAnimations() {
+        animate().cancel()
+        releaseAnimator?.cancel()
+        releaseAnimator = null
+    }
+
+    fun resetScaleAnimation() {
+        cancelRunningAnimations()
+        scaleX = 1f
+        scaleY = 1f
+    }
+
+    override fun onDetachedFromWindow() {
+        resetScaleAnimation()
+        super.onDetachedFromWindow()
+    }
+
     private fun animatePress() {
         Log.d(TAG, "animatePress() $this")
-        animate().cancel()
+        cancelRunningAnimations()
         animate()
             .scaleX(0.85f)
             .scaleY(0.85f)
@@ -62,7 +83,7 @@ class DockIconView @JvmOverloads constructor(
 
     private fun animateRelease() {
 //        Log.d(TAG, "animateRelease $this")
-        animate().cancel()
+        cancelRunningAnimations()
 
         // 创建动画序列：弹起 -> 轻微过冲 -> 恢复
         val animatorSet = AnimatorSet()
@@ -86,6 +107,14 @@ class DockIconView @JvmOverloads constructor(
         }
 
         animatorSet.playSequentially(scaleUp, scaleDown)
+        animatorSet.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (releaseAnimator === animatorSet) {
+                    releaseAnimator = null
+                }
+            }
+        })
+        releaseAnimator = animatorSet
         animatorSet.start()
     }
 }

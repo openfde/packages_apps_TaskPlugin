@@ -156,6 +156,9 @@
     <dimen name="dock_status_width">8dp</dimen>
     <dimen name="dock_context_divider_height">6dp</dimen>
     <dimen name="dock_divide_padding">8dp</dimen>
+    <dimen name="dock_divider_width">10dp</dimen>
+    <dimen name="dock_divider_margin_top">8dp</dimen>
+    <dimen name="dock_divider_margin_bottom">14dp</dimen>
     <dimen name="task_preview_width">300dp</dimen>
     <dimen name="task_preview_padding">8dp</dimen>
     <dimen name="task_preview_header_height">28dp</dimen>

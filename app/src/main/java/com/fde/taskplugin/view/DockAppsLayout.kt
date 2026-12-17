@@ -456,6 +456,7 @@ constructor(
         dockAppAdapter?.listener = this
         dockAppAdapter?.notifyDataSetChangedWapper()
         dockAppAdapter?.dockAppLayout = this
+        invalidateItemDecorations()
         updateNaviWidth(tasks.size)
         dockProvider.registerTaskStackListener()
         scheduleDockIconBoundsReport()
@@ -506,6 +507,8 @@ constructor(
             Log.d(TAG, "removeTask: taskId=$taskId not found in dock, ids=${tasks.map { it.id }}")
             dockAppAdapter?.forceRefreshAll()
         }
+        invalidateItemDecorations()
+        updateNaviWidth(tasks.size)
         updateTaskPreviewAfterDataChange()
         scheduleDockIconBoundsReport()
     }
@@ -530,6 +533,9 @@ constructor(
         }
 //        Log.d(TAG, "setTop() called with: taskInfo = $taskInfo, needAdd = $needAdd, isTop = $isTop")
         dockAppAdapter?.notifyDataSetChangedWapper()
+        if (needAdd) {
+            invalidateItemDecorations()
+        }
         updateNaviWidth(tasks.size)
         updateTaskPreviewAfterDataChange()
         scheduleDockIconBoundsReport()
@@ -543,6 +549,7 @@ constructor(
 //        tasks.forEach { taskInfo -> Log.d(TAG, "notifyDockAapp each: $taskInfo") }
         dockAppAdapter?.setData(tasks)
         dockAppAdapter?.notifyDataSetChangedWapper()
+        invalidateItemDecorations()
         updateNaviWidth(tasks.size)
         updateTaskPreviewAfterDataChange()
         scheduleDockIconBoundsReport()
@@ -555,6 +562,7 @@ constructor(
         // 状态已被反向对账复位，这里强制重绑，避免签名 diff 判定不出变化导致指示残留（issue #507）。
         dockAppAdapter?.setData(tasks)
         dockAppAdapter?.forceRefreshAll()
+        invalidateItemDecorations()
         updateNaviWidth(tasks.size)
         updateTaskPreviewAfterDataChange()
         scheduleDockIconBoundsReport()
@@ -949,7 +957,7 @@ constructor(
             res.getDimensionPixelSize(R.dimen.dock_icon_margin) * DOCK_ICON_MARGIN_COUNT
         val groupMargin = res.getDimensionPixelSize(R.dimen.dock_group_margin) * 2
         val dockWidthMargin = res.getDimensionPixelSize(R.dimen.dock_width_margin)
-        val divider = if (hasFixedDockTasks()) DockAppItemDecoration.DIVIDER_WIDTH else 0
+        val divider = getDividerTotalWidth(res)
         val fitScale = (maxWidth - groupMargin - dockWidthMargin - divider - count * iconMargin)
             .toFloat() / count / baseIcon
         return minOf(requestedDockScaleFactor, fitScale).coerceAtLeast(MIN_DOCK_SCALE)
@@ -972,7 +980,7 @@ constructor(
             res.getDimensionPixelSize(R.dimen.dock_icon_margin) * DOCK_ICON_MARGIN_COUNT
         val groupMargin = res.getDimensionPixelSize(R.dimen.dock_group_margin) * 2
         val dockWidthMargin = res.getDimensionPixelSize(R.dimen.dock_width_margin)
-        val divider = if (hasFixedDockTasks()) DockAppItemDecoration.DIVIDER_WIDTH else 0
+        val divider = getDividerTotalWidth(res)
 
         // 图标太多时自动缩小，保证整条 dock 都处于屏幕范围内。
         val scale = computeDockScale(count)
@@ -1087,16 +1095,45 @@ constructor(
         dockAppAdapter?.reloadActivityManager(systemUIContext)
     }
 
+    private fun getFixedTaskCount(): Int {
+        return tasks.count { isFixedTask(it) }
+    }
+
+    private fun getDividerCount(): Int {
+        val fixedCount = getFixedTaskCount()
+        val nonFixedCount = (tasks.size - fixedCount).coerceAtLeast(0)
+        val persistCount = classifyPersit()
+        val activeCount = classifyActive()
+        var count = 0
+        if (persistCount > 0 && activeCount > 0) {
+            count++
+        }
+        if (fixedCount > 0 && nonFixedCount > 0) {
+            count++
+        }
+        return count
+    }
+
+    private fun getDividerTotalWidth(res: android.content.res.Resources): Int {
+        return getDividerCount() * DockAppItemDecoration.getDividerWidthPx(res)
+    }
+
     override fun classifyPersit(): Int {
-        return dockProvider.getPersistSize()
+        val nonFixedCount = (tasks.size - getFixedTaskCount()).coerceAtLeast(0)
+        return dockProvider.getPersistSize().coerceAtMost(nonFixedCount)
     }
 
     override fun classifyActive(): Int {
-        return dockProvider.getActiveSize()
+        val nonFixedCount = (tasks.size - getFixedTaskCount()).coerceAtLeast(0)
+        return (nonFixedCount - classifyPersit()).coerceAtLeast(0)
     }
 
     override fun hasFixedDockTasks(): Boolean {
-        return tasks.any { isFixedTask(it) }
+        return getFixedTaskCount() > 0
+    }
+
+    override fun dockScaleFactor(): Float {
+        return dockScaleFactor
     }
 
     override fun onItemClick(dockContext: DockContext) {

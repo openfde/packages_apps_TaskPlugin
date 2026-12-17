@@ -1,9 +1,8 @@
 package com.fde.taskplugin.view
 
+import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Rect
-import android.graphics.drawable.Drawable
-import android.util.Log
 import android.view.View
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.RecyclerView.ItemDecoration
@@ -13,8 +12,10 @@ import com.fde.taskplugin.R
 class DockAppItemDecoration(private val classify: AppClassify) : ItemDecoration() {
 
     companion object {
-        /** 固定任务组前面的分隔线宽度（px）。dock 宽度计算必须把它算进去。 */
-        const val DIVIDER_WIDTH = 10
+        /** 按当前 display 密度换算后的分隔线宽度（px），与 dock_app_divider.xml 的 10dp 对齐。 */
+        fun getDividerWidthPx(resources: Resources): Int {
+            return resources.getDimensionPixelSize(R.dimen.dock_divider_width)
+        }
     }
 
     private val TAG: String = "DockAppItemDecoration"
@@ -31,7 +32,13 @@ class DockAppItemDecoration(private val classify: AppClassify) : ItemDecoration(
             }
 
             val bounds = getDividerBound(childPosition, parent, child)
-            val drawable = parent.resources.getDrawable(R.drawable.dock_app_divider)
+            if (bounds.isEmpty) {
+                continue
+            }
+            val drawable = parent.resources.getDrawable(
+                R.drawable.dock_app_divider,
+                parent.context.theme
+            )
             drawable.bounds = bounds
             drawable.draw(c)
         }
@@ -40,6 +47,12 @@ class DockAppItemDecoration(private val classify: AppClassify) : ItemDecoration(
     private fun hasDivider(childPosition: Int, parent: RecyclerView): Boolean {
         if (childPosition < 0) {
             return false
+        }
+        // 固定应用（persist）与非固定运行中应用（active）之间
+        val persistCount = classify.classifyPersit()
+        val activeCount = classify.classifyActive()
+        if (persistCount > 0 && activeCount > 0 && childPosition == persistCount - 1) {
+            return true
         }
         // 固定在最右的一组（最近任务、回收站）与前面的图标之间。副屏没有这组按钮时
         // 不能再按 itemCount - 3 画分隔，否则会在普通图标之间凭空多出一段间距。
@@ -52,16 +65,34 @@ class DockAppItemDecoration(private val classify: AppClassify) : ItemDecoration(
     fun getDividerBound(position: Int, parent: RecyclerView?, child: View): Rect {
         val dividerSize: Int = getDividerSize(position, parent)
         val bounds = Rect(0, 0, 0, 0)
+        if (dividerSize <= 0 || parent == null) {
+            return bounds
+        }
+        val res = parent.resources
+        val scale = classify.dockScaleFactor()
+        val topMargin =
+            (res.getDimensionPixelSize(R.dimen.dock_divider_margin_top) * scale + 0.5f).toInt()
+        val bottomMargin =
+            (res.getDimensionPixelSize(R.dimen.dock_divider_margin_bottom) * scale + 0.5f).toInt()
         bounds.left = child.right
         bounds.right = child.right + dividerSize
-        bounds.top = child.top + 8
-        bounds.bottom = child.bottom - 14
+        val top = child.top + topMargin
+        val bottom = child.bottom - bottomMargin
+        if (bottom > top) {
+            bounds.top = top
+            bounds.bottom = bottom
+        } else {
+            val fallbackHeight = (child.height * 0.5f).toInt().coerceAtLeast(1)
+            val centerY = (child.top + child.bottom) / 2
+            bounds.top = centerY - fallbackHeight / 2
+            bounds.bottom = bounds.top + fallbackHeight
+        }
         return bounds
     }
 
     private fun getDividerSize(position: Int, parent: RecyclerView?): Int {
-        if(parent != null && hasDivider(position, parent)){
-            return DIVIDER_WIDTH
+        if (parent != null && hasDivider(position, parent)) {
+            return getDividerWidthPx(parent.resources)
         } else {
             return 0
         }
@@ -86,10 +117,12 @@ class DockAppItemDecoration(private val classify: AppClassify) : ItemDecoration(
 
     interface AppClassify {
 
-        fun classifyPersit():Int
-        fun classifyActive():Int
+        fun classifyPersit(): Int
+        fun classifyActive(): Int
         /** Whether this dock actually contains the pinned recents/trash group. */
         fun hasFixedDockTasks(): Boolean = true
+        /** Effective dock scale factor used to scale vertical divider margins. */
+        fun dockScaleFactor(): Float = 1.0f
 
     }
 }

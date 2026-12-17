@@ -43,6 +43,7 @@ import com.fde.taskplugin.data.DockContext
 import com.fde.taskplugin.utils.SPUtils
 import com.fde.taskplugin.view.DockAppsLayout
 import com.fde.taskplugin.view.DockContextWindow
+import com.fde.taskplugin.view.DockIconView
 import com.fde.taskplugin.view.LoadedDockContextRecycleView.Companion.TYPE_ACTION
 import com.fde.taskplugin.view.LoadedDockContextRecycleView.Companion.TYPE_APP
 import com.fde.taskplugin.view.LoadedDockContextRecycleView.Companion.TYPE_NAME
@@ -106,6 +107,11 @@ class DockAppAdapter(private val context: Context) :
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val app = apps[position]
+        val currentItemKey = itemKey(app)
+        if (holder.boundItemKey != null && holder.boundItemKey != currentItemKey) {
+            (holder.iconIV as? DockIconView)?.resetScaleAnimation()
+        }
+        holder.boundItemKey = currentItemKey
         val info = app.linuxInfo
         Log.d("DockIconDbg", "bind pkg=${app.packageName} platform=${app.platformType}"
                 + " appIcon=${app.icon} info=${info != null} iconPath=${info?.iconPath}"
@@ -319,6 +325,12 @@ class DockAppAdapter(private val context: Context) :
         layoutParamsStatus.width = statusSizeWidth
         holder.viewStatus?.layoutParams = layoutParamsStatus
 
+    }
+
+    override fun onViewRecycled(holder: ViewHolder) {
+        super.onViewRecycled(holder)
+        holder.boundItemKey = null
+        (holder.iconIV as? DockIconView)?.resetScaleAnimation()
     }
 
     public fun makeListContexWindow(
@@ -635,18 +647,19 @@ class DockAppAdapter(private val context: Context) :
      *
      * 用于状态可能已经失配、但签名 diff 判定不出变化的兜底刷新：例如 TaskInfo.id 已
      * 复位成 0、状态却仍停在 RUNNING/TOP 时，图标会一直显示“打开中”（issue #507）。
+     *
+     * 通过 DiffUtil 原地重绑而非 notifyDataSetChanged()，避免所有 ViewHolder 经由
+     * RecycledViewPool 错位复用、把正在执行的点击缩放动画带到其他图标上。
      */
     fun forceRefreshAll() {
-        boundApps = ArrayList(apps)
-        boundSignatures = apps.map { signatureOf(it) }
-        notifyDataSetChanged()
+        dispatchDataDiff(forceRebindAll = true)
     }
 
     /**
      * 用 DiffUtil 做增量刷新，只对发生变化的图标派发通知，
      * 这样 RecyclerView 才能跑新增/移除/位移动画，而不是整列表瞬间重刷。
      */
-    private fun dispatchDataDiff() {
+    private fun dispatchDataDiff(forceRebindAll: Boolean = false) {
         val oldApps = boundApps
         val oldSignatures = boundSignatures
         val newApps = ArrayList(apps)
@@ -660,7 +673,7 @@ class DockAppAdapter(private val context: Context) :
                 itemKey(oldApps[oldItemPosition]) == itemKey(newApps[newItemPosition])
 
             override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
-                oldSignatures[oldItemPosition] == newSignatures[newItemPosition]
+                !forceRebindAll && oldSignatures[oldItemPosition] == newSignatures[newItemPosition]
         })
         boundApps = newApps
         boundSignatures = newSignatures
@@ -750,6 +763,7 @@ class DockAppAdapter(private val context: Context) :
         val viewStatus: View = viewGroup.findViewById(R.id.status_v)!!
         val appll : FrameLayout = viewGroup.findViewById(R.id.app_ll)!!
         val x11Iv : ImageView = viewGroup.findViewById(R.id.x11_badge)!!
+        var boundItemKey: String? = null
 
     }
 
