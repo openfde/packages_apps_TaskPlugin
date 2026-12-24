@@ -513,7 +513,7 @@ class AppOverviewWindow(
      * [maxRowSpacing] so a page that only fits one or two rows (e.g. display size set to its
      * maximum) keeps them together as a compact block in the middle instead of pinning one row to
      * the search bar and the next one to the dock. Whatever the cap leaves is turned into the
-     * top/bottom padding by [gridVerticalPaddingFor] (completely filled pages only).
+     * top/bottom padding by [gridVerticalPaddingFor] using the full-page row capacity ([div]).
      */
     private fun calculateRowSpacing(
         availableHeight: Int,
@@ -534,19 +534,17 @@ class AppOverviewWindow(
     }
 
     /**
-     * Padding (px) that keeps the rows of a **completely filled** page centered inside the pager
-     * area. As soon as a page has a free cell (last page, filtered result) it keeps the normal
-     * top-aligned grid, so a half-empty page does not look like a block floating in the middle of
-     * the screen.
+     * Padding (px) that vertically centers the full-page ([div]-row) grid inside the pager area.
+     *
+     * Every non-empty page — including the last page and filtered search results — uses this same
+     * full-page padding so row 0 stays at the exact same vertical position across pages instead of
+     * jumping upward on an incomplete last page or floating into the middle of the screen.
      */
     fun gridVerticalPaddingFor(itemCount: Int): Int {
         if (itemCount <= 0 || gridItemHeightPx <= 0) {
             return 0
         }
-        if (itemCount < div * NUMBER_OF_COLUMNS) {
-            return 0
-        }
-        val rows = (itemCount + NUMBER_OF_COLUMNS - 1) / NUMBER_OF_COLUMNS
+        val rows = max(1, div)
         val contentHeight = rows * gridItemHeightPx + max(0, rows - 1) * rowSpacingPx
         return max(0, (gridAvailableHeightPx - contentHeight) / 2)
     }

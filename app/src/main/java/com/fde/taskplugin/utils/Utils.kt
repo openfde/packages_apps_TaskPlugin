@@ -27,6 +27,7 @@ import android.view.View
 import android.view.ViewParent
 import android.view.ViewRootImpl
 import android.view.WindowManager
+import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.fde.taskplugin.R
 import com.fde.taskplugin.data.AudioDevice
 import com.fde.taskplugin.provider.DockAppsProvider.Companion.PACKAGE_X11
@@ -297,35 +298,22 @@ object Utils {
 
     @TargetApi(value = 31)
     @JvmStatic fun setBackgroundBlurRadius(view: View?, radius: Int) {
-        if (view == null) {
-            return
-        }
-        var target : ViewParent ?= view.parent
-        while (target != null){
-            if(target is ViewRootImpl){
-                break
-            }
-            target = target.parent
-        }
-
-        if (target is ViewRootImpl) {
-            val blurDrawable = target.createBackgroundBlurDrawable(radius)
-            blurDrawable.setCornerRadius(10f)
-            val realDrawable = view.background
-            val layerDrawable = LayerDrawable(arrayOf(realDrawable, blurDrawable))
-            view.background = layerDrawable
-            return
-        }
+        setBackgroundBlurRadius(view, radius, 10f)
     }
 
+    /**
+     * 给视图附加 SurfaceFlinger 背景模糊层。
+     * @param radius 模糊半径（px）
+     * @param cornerRadius 圆角半径（dp），内部按视图当前 display 密度换算为 px 后传给 BackgroundBlurDrawable。
+     */
     @TargetApi(value = 31)
     @JvmStatic fun setBackgroundBlurRadius(view: View?, radius: Int, cornerRadius: Float) {
         if (view == null) {
             return
         }
-        var target : ViewParent ?= view.parent
-        while (target != null){
-            if(target is ViewRootImpl){
+        var target: ViewParent? = view.parent
+        while (target != null) {
+            if (target is ViewRootImpl) {
                 break
             }
             target = target.parent
@@ -333,12 +321,34 @@ object Utils {
 
         if (target is ViewRootImpl) {
             val blurDrawable = target.createBackgroundBlurDrawable(radius)
-            blurDrawable.setCornerRadius(cornerRadius)
-            val realDrawable = view.background
-            val layerDrawable = LayerDrawable(arrayOf(realDrawable, blurDrawable))
-            view.background = layerDrawable
+            val cornerRadiusPx = cornerRadius * view.resources.displayMetrics.density
+            blurDrawable.setCornerRadius(cornerRadiusPx)
+            val baseDrawable = stripBackgroundBlurDrawable(view.background)
+            view.background = if (baseDrawable != null) {
+                LayerDrawable(arrayOf(baseDrawable, blurDrawable))
+            } else {
+                blurDrawable
+            }
             return
         }
+    }
+
+    private fun stripBackgroundBlurDrawable(drawable: Drawable?): Drawable? {
+        if (drawable == null || drawable is BackgroundBlurDrawable) {
+            return null
+        }
+        if (drawable is LayerDrawable) {
+            val kept = ArrayList<Drawable>(drawable.numberOfLayers)
+            for (i in 0 until drawable.numberOfLayers) {
+                stripBackgroundBlurDrawable(drawable.getDrawable(i))?.let { kept.add(it) }
+            }
+            return when (kept.size) {
+                0 -> null
+                1 -> kept[0]
+                else -> LayerDrawable(kept.toTypedArray())
+            }
+        }
+        return drawable
     }
 
     @JvmStatic fun makeWindowParams(width: Int, height: Int): WindowManager.LayoutParams? {

@@ -150,7 +150,7 @@ object HostDesktopMode {
             isRecentsOverviewActiveMethod = recentsClass.getMethod("isOverviewActive")
             dismissRecentsOverviewMethod = recentsClass.getMethod("dismissOverviewForDockAction")
         } catch (t: Throwable) {
-            Log.i(TAG, "CustomRecentsRootView bridge unavailable: ${t.message}")
+            Log.e(TAG, "CustomRecentsRootView bridge unavailable: ${t.message}", t)
         }
 
         initialized = showDesktopAppMethod != null || minimizeDesktopAppMethod != null

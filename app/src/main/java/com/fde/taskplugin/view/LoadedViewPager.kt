@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.Log
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import androidx.viewpager.widget.ViewPager
 import kotlin.math.abs
@@ -19,9 +20,20 @@ constructor(
     attrs: AttributeSet? = null,
 ) : ViewPager(context, attrs) {
 
+    companion object {
+        // 松手时触发翻页的最小横向拖动比例（ViewPager 默认为 0.6f）
+        private const val PAGE_SWITCH_THRESHOLD_RATIO = 0.15f
+        // 与 ViewPager.MIN_FLING_VELOCITY (400dp/s) 一致，用于识别反向快速甩回
+        private const val MIN_FLING_VELOCITY_DP = 400f
+    }
+
     var overviewWindow: AppOverviewWindow ?= null
     private val DEFAULT_TRIGGER_DISTANCE: Int = 20 // 触发翻页的默认距离（像素）
     private val mTriggerDistance = DEFAULT_TRIGGER_DISTANCE
+    private val mMinFlingVelocity = (MIN_FLING_VELOCITY_DP * resources.displayMetrics.density).toInt()
+    private val mMaxFlingVelocity = ViewConfiguration.get(context).scaledMaximumFlingVelocity
+    private var mScrollState = SCROLL_STATE_IDLE
+    private var mVelocityTracker: VelocityTracker? = null
     private var mStartX = 0f
     private var mStartY = 0f
     private var mMenuVisibleOnDown = false
@@ -37,7 +49,49 @@ constructor(
     var mIsTouching : Boolean = false
 
     init {
+        addOnPageChangeListener(object : SimpleOnPageChangeListener() {
+            override fun onPageScrollStateChanged(state: Int) {
+                mScrollState = state
+            }
+        })
         setOnTouchListener { v, event -> handleTouchEvent(event) }
+    }
+
+    private fun obtainVelocityTracker(): VelocityTracker {
+        return mVelocityTracker ?: VelocityTracker.obtain().also { mVelocityTracker = it }
+    }
+
+    private fun recycleVelocityTracker() {
+        mVelocityTracker?.recycle()
+        mVelocityTracker = null
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        recycleVelocityTracker()
+    }
+
+    private fun resolveTargetPageOnRelease(
+        pageBeforeUp: Int,
+        scrollXBeforeUp: Int,
+        velocityX: Float,
+    ): Int {
+        val count = adapter?.count ?: return pageBeforeUp
+        if (count <= 1) {
+            return pageBeforeUp
+        }
+        val pageSpan = width - paddingLeft - paddingRight + pageMargin
+        if (pageSpan <= 0) {
+            return pageBeforeUp
+        }
+        val dragFraction = (scrollXBeforeUp - pageBeforeUp * pageSpan).toFloat() / pageSpan
+        return when {
+            dragFraction >= PAGE_SWITCH_THRESHOLD_RATIO && velocityX <= mMinFlingVelocity ->
+                min(pageBeforeUp + 1, count - 1)
+            dragFraction <= -PAGE_SWITCH_THRESHOLD_RATIO && velocityX >= -mMinFlingVelocity ->
+                max(pageBeforeUp - 1, 0)
+            else -> pageBeforeUp
+        }
     }
 
     private fun goToNextPage() {
@@ -151,7 +205,7 @@ constructor(
 
     private fun handleTouchEvent(event: MotionEvent): Boolean {
         Log.d(TAG, "handleTouchEvent() called with: event = $event")
-        when (event.action) {
+        when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 mIsTouching = true
                 mStartX = event.x
@@ -159,22 +213,52 @@ constructor(
                 mIsHorizontalScroll = false
                 resetGesture()
                 mLastGestureY = event.y
+                obtainVelocityTracker().apply {
+                    clear()
+                    addMovement(event)
+                }
             }
 
-            MotionEvent.ACTION_MOVE ->  {
+            MotionEvent.ACTION_MOVE -> {
                 val dx = (event.x - mStartX).toDouble().toFloat()
                 val dy = (event.y - mStartY).toDouble().toFloat()
                 Log.d(TAG, "handleTouchEvent: dx:$dx dy:$dy $blockScroll")
                 trackGestureMove(event)
+                obtainVelocityTracker().addMovement(event)
             }
 
-            MotionEvent.ACTION_UP ->
-
-//                if (mIsHorizontalScroll) {
-            {
+            MotionEvent.ACTION_UP -> {
                 mIsTouching = false
                 val dx = event.x - mStartX
                 Log.d(TAG, "handleTouchEvent() called with: dx = $dx")
+                val wasDragging = mScrollState == SCROLL_STATE_DRAGGING
+                val pageBeforeUp = currentItem
+                val scrollXBeforeUp = scrollX
+                val velocityX = mVelocityTracker?.let { vt ->
+                    vt.addMovement(event)
+                    vt.computeCurrentVelocity(1000, mMaxFlingVelocity.toFloat())
+                    vt.xVelocity
+                } ?: 0f
+                recycleVelocityTracker()
+                resetGesture()
+
+                val handled = super.onTouchEvent(event)
+                if (wasDragging && currentItem == pageBeforeUp) {
+                    val targetPage = resolveTargetPageOnRelease(
+                        pageBeforeUp,
+                        scrollXBeforeUp,
+                        velocityX,
+                    )
+                    if (targetPage != pageBeforeUp) {
+                        setCurrentItem(targetPage, true)
+                    }
+                }
+                return handled
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                mIsTouching = false
+                recycleVelocityTracker()
                 resetGesture()
             }
         }
