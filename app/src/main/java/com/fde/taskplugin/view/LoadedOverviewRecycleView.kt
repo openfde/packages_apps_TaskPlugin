@@ -85,9 +85,8 @@ constructor(
 
     /**
      * The RecyclerView itself keeps filling the page (paging/scroll behaviour is unchanged); this
-     * padding only keeps a completely filled page's grid vertically centered inside it, e.g. when
-     * a page only has two rows because the display size is set to its maximum. Pages with any free
-     * cell (last page, filtered result) keep the normal top-aligned grid (padding stays 0).
+     * padding keeps the full-page grid vertically centered inside it while ensuring incomplete
+     * pages (last page, filtered result) start their first row at the exact same Y offset.
      */
     fun setGridVerticalPadding(paddingPx: Int) {
         if (paddingTop == paddingPx && paddingBottom == paddingPx) {
