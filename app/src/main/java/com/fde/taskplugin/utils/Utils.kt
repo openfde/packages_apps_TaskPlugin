@@ -30,6 +30,7 @@ import android.view.WindowManager
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.fde.taskplugin.R
 import com.fde.taskplugin.data.AudioDevice
+import com.fde.taskplugin.provider.DockAppsProvider.Companion.PACKAGE_WAYLAND
 import com.fde.taskplugin.provider.DockAppsProvider.Companion.PACKAGE_X11
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
@@ -144,8 +145,14 @@ object Utils {
         return layoutParams
     }
     @JvmStatic fun isX11App(packageName: String, topActivity: ComponentName?): Boolean {
-        return TextUtils.equals(PACKAGE_X11, packageName)
-                && (topActivity?.className?.contains("MainActivity") ?: false)
+        if (TextUtils.equals(PACKAGE_X11, packageName)) {
+            return topActivity?.className?.contains("MainActivity") ?: false
+        }
+        if (TextUtils.equals(PACKAGE_WAYLAND, packageName)) {
+            val cls = topActivity?.className ?: return false
+            return cls.contains("WaylandActivity") || cls.contains("WaylandMainActivity11")
+        }
+        return false
     }
 
     @JvmStatic fun isLauncher(context: Context, componentName: ComponentName?): Boolean {
