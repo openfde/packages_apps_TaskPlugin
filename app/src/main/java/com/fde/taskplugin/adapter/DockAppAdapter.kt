@@ -192,7 +192,7 @@ class DockAppAdapter(private val context: Context) :
 
         // --- 无障碍 / 自动化 ---
         // 所有 dock item 的 id 都是 app_ll，必须靠 contentDescription 区分是哪个应用
-        holder.appll.contentDescription = app.program.ifBlank { app.packageName }
+        holder.appll.contentDescription = app.displayTitle().ifBlank { app.packageName }
         // 前台应用 -> selected=true，可用 element.get_attribute("selected") 断言
         holder.appll.isSelected = app.getState() == STATE_TOP
         // 运行态 -> checkable/checked（含前台），Appium 读 checked
@@ -210,7 +210,7 @@ class DockAppAdapter(private val context: Context) :
         holder.x11Iv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
 
         if(app.id == 0){
-            holder.appll.tooltipText = app.program
+            holder.appll.tooltipText = app.displayTitle()
         } else {
             holder.appll.tooltipText = null
         }

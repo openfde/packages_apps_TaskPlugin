@@ -29,6 +29,15 @@ class TaskInfo(val packageName: String,
         const val PLATFORM_TYPE_ANDROID = 0
         const val PLATFORM_TYPE_X11 = 1
 
+        const val FDE_TITLE_MARKER = "FDE::TITLE::"
+
+        @JvmStatic
+        fun stripFdeTitlePrefix(raw: String?): String? {
+            if (raw == null) return null
+            val idx = raw.indexOf(FDE_TITLE_MARKER)
+            return if (idx >= 0) raw.substring(idx + FDE_TITLE_MARKER.length) else raw
+        }
+
         fun stateToString(state: Int): String = when (state) {
             STATE_UNFEFINED -> "UNDEFINED"
             STATE_NORMAL -> "NORMAL"
@@ -149,6 +158,12 @@ class TaskInfo(val packageName: String,
 
     fun isTop(): Boolean {
         return state == STATE_TOP
+    }
+
+    fun displayTitle(): String {
+        val cleanLabel = stripFdeTitlePrefix(label)
+        if (!cleanLabel.isNullOrBlank()) return cleanLabel
+        return stripFdeTitlePrefix(program).orEmpty()
     }
 
     fun isLinux(): Boolean {

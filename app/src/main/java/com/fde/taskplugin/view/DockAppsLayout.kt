@@ -888,7 +888,7 @@ constructor(
         return windows.map { running ->
             TaskInfo(dockTask.packageName, dockTask.program).apply {
                 id = running.taskId
-                label = running.taskDescription?.label
+                label = TaskInfo.stripFdeTitlePrefix(running.taskDescription?.label)
                 action = dockTask.action
                 platformType = dockTask.platformType
                 icon = dockTask.icon
