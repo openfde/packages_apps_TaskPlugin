@@ -135,6 +135,7 @@ android_app {
 
         // Prebuilt third-party libraries (see above)
         "fdetaskbar-glide",
+        "androidx.exifinterface_exifinterface",
         "fdetaskbar-glide-annotations",
         "fdetaskbar-glide-disklrucache",
         "fdetaskbar-glide-gifdecoder",

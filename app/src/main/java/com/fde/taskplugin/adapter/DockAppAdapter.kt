@@ -35,6 +35,7 @@ import com.fde.taskplugin.provider.DockAppsProvider.Companion.ACTION_SHOW_RECENT
 import com.fde.taskplugin.provider.DockAppsProvider.Companion.MAX_RUNNING_TASKS
 import com.fde.taskplugin.utils.AppUtils
 import com.fde.taskplugin.utils.HostDesktopMode
+import com.fde.taskplugin.utils.IconNormalizer
 import com.fde.taskplugin.utils.ImageUtils
 import com.fde.taskplugin.utils.Utils
 import com.fde.taskplugin.view.AbsTopPopWindow
@@ -57,6 +58,9 @@ class DockAppAdapter(private val context: Context) :
     var dockScaleFactor: Float = 1.0f
     private val TAG: String = "DockAppAdapter"
     private val apps: MutableList<TaskInfo> = ArrayList()
+    // setData() 的暂存。apps 只会在 dispatchDataDiff() 开头被 syncPendingData()
+    // 更新并紧跟通知派发，保证“数据变更”与“通知”对 RecyclerView 是原子的。
+    private var pendingTasks: List<TaskInfo>? = null
     private var systemUIActivityManager: ActivityManager
     private val packageManager: PackageManager
     private var topTaskId = -1
@@ -119,24 +123,27 @@ class DockAppAdapter(private val context: Context) :
         var loadMsg: String? = null
         Glide.with(GlobalSystemUIContext.getContext()!!).clear(holder.iconIV) 
         if(ACTION_OPEN_TRASH.equals(app.action)){
-            val trashLen = Settings.System.getInt(context.contentResolver, "trash_storage", 0)
-            Log.d(TAG, "1 trashLen "+trashLen)
-            if(trashLen > 0){
-                holder.iconIV.setImageDrawable(app.icon ?: context.getDrawable(R.drawable.icon_recycle_not_empty))
-            }else{
-                holder.iconIV.setImageDrawable(app.icon ?: context.getDrawable(R.drawable.icon_recycle_empty))
-            }
+            holder.iconIV.setIconDrawable(
+                app.icon ?: context.getDrawable(R.drawable.icon_trash),
+                "dock:trash"
+            )
             loadMsg = "load TRASH"
         } else if(ACTION_SHOW_RECENTS.equals(app.action)){
-            holder.iconIV.setImageDrawable(app.icon ?: context.getDrawable(R.drawable.icon_recents))
+            holder.iconIV.setIconDrawable(
+                app.icon ?: context.getDrawable(R.drawable.icon_recents),
+                "dock:recents"
+            )
             loadMsg = "load RECENTS"
         } else if(app.program.equals("Apps")){
-            holder.iconIV.setImageResource(R.drawable.icon_menu)
+            holder.iconIV.setIconDrawable(
+                context.getDrawable(R.drawable.icon_menu),
+                "dock:menu"
+            )
             loadMsg = "load ICON_MENU"
         } else if( !app.isLinux()){
             try {
                 val appIcon = packageManager.getApplicationIcon(app.packageName)
-                holder.iconIV.setImageDrawable(appIcon)
+                holder.iconIV.setIconDrawable(appIcon, "android:${app.packageName}")
                 loadMsg = "load ANDROID"
             } catch (e: Exception) {
                 loadMsg = "load ANDROID ${e.message}"
@@ -149,32 +156,42 @@ class DockAppAdapter(private val context: Context) :
             holder.iconIV.setImageDrawable(app.icon)
             loadMsg = "load X11 TASK ICON"
         } else if(info != null && info.iconType.equals(ImageUtils.SURFFIX_PNG)){
-            Log.d(TAG, "Glide with png: ${Utils.linuxRootPath}${info.iconPath}")
+            val iconPath = "${Utils.linuxRootPath}${info.iconPath}"
+            Log.d(TAG, "Glide with png: $iconPath")
             updateIconPath(app)
             Glide.with(GlobalSystemUIContext.getContext()!!)
-                .load("${Utils.linuxRootPath}${info.iconPath}")
-                .centerCrop()
+                .load(iconPath)
+                .dontTransform()
+                .override(IconNormalizer.CANONICAL_SIZE, IconNormalizer.CANONICAL_SIZE)
                 .placeholder(context.getDrawable(R.drawable.icon_menu))
                 .into(holder.iconIV)
             loadMsg = "load LINUX PNG"
         } else if(info?.iconType == ImageUtils.SURFFIX_SVG || info?.iconType == ImageUtils.SURFFIX_SVGZ){
-            Log.d(TAG, "Glide with svg: ${Utils.linuxRootPath}${info.iconPath}")
+            val iconPath = "${Utils.linuxRootPath}${info?.iconPath}"
+            Log.d(TAG, "Glide with svg: $iconPath")
             updateIconPath(app)
-            val svgDrawable = ImageUtils.getSVGDrawable(
-                "${Utils.linuxRootPath}${info?.iconPath}",
-                context
-            )
-            Log.d(TAG, "onBindViewHolder: $svgDrawable")
-            holder.iconIV.setImageDrawable(svgDrawable)
+            val cacheKey = "linux-svg:$iconPath"
+            val cached = IconNormalizer.getCachedDrawable(context, cacheKey)
+            if (cached != null) {
+                holder.iconIV.setIconDrawable(cached, cacheKey)
+            } else {
+                val svgDrawable = ImageUtils.getSVGDrawable(
+                    iconPath,
+                    context
+                )
+                Log.d(TAG, "onBindViewHolder: $svgDrawable")
+                holder.iconIV.setIconDrawable(svgDrawable, cacheKey)
+            }
             loadMsg = "load LINUX SVG"
         } else if(app.icon != null){
-            holder.iconIV.setImageDrawable(app.icon)
+            holder.iconIV.setIconDrawable(app.icon, "drawable:${app.packageName}:${app.program}")
             loadMsg = "load ICON DRAWABLE"
         } else if(app.isLinux()){
             val appIconPath = "${Utils.linuxRootPath}${SPUtils.getAppIconPath(app.packageName)}"
             Glide.with(GlobalSystemUIContext.getContext()!!)
                 .load(appIconPath)
-                .centerCrop()
+                .dontTransform()
+                .override(IconNormalizer.CANONICAL_SIZE, IconNormalizer.CANONICAL_SIZE)
                 .placeholder(context.getDrawable(R.drawable.icon_menu))
                 .into(holder.iconIV);
             loadMsg = "load LINUX SP path:$appIconPath"
@@ -215,32 +232,12 @@ class DockAppAdapter(private val context: Context) :
             holder.appll.tooltipText = null
         }
         holder.appll.setOnClickListener{
-            contextWindow?.dismiss()
-            dockAppLayout?.dismissTaskPreview()
-            if(app.id == 0){
-                listener?.onItemClick(context.resources.getString(R.string.open), app)
-            }else if(!isShowing(app.id)){
-//                context.sendBroadcast(Intent(TASK_CLICK_ACTION))
-                listener?.onItemClick(context.resources.getString(R.string.show), app)
-            } else {
-                reportMinimizeTarget(app, holder.appll)
-                listener?.onItemClick(context.resources.getString(R.string.minimize), app)
-            }
+            handleDockItemClick(app, holder.appll)
         }
         holder.iconIV.setOnClickListener{
             Log.d(TAG, "iconIV click ${holder.iconIV}")
             animating = true
-            contextWindow?.dismiss()
-            dockAppLayout?.dismissTaskPreview()
-            if(app.id == 0){
-                listener?.onItemClick(context.resources.getString(R.string.open), app)
-            }else if(!isShowing(app.id)){
-//                context.sendBroadcast(Intent(TASK_CLICK_ACTION))
-                listener?.onItemClick(context.resources.getString(R.string.show), app)
-            } else {
-                reportMinimizeTarget(app, holder.iconIV)
-                listener?.onItemClick(context.resources.getString(R.string.minimize), app)
-            }
+            handleDockItemClick(app, holder.iconIV)
             holder.iconIV.postDelayed( RELEASE_DURATION, {
                 animating = false
             })
@@ -589,6 +586,30 @@ class DockAppAdapter(private val context: Context) :
         HostDesktopMode.setMinimizeAnimationTarget(app.id, bounds)
     }
 
+    private fun handleDockItemClick(app: TaskInfo, anchor: View) {
+        contextWindow?.dismiss()
+        dockAppLayout?.dismissTaskPreview()
+        if (app.id == 0) {
+            listener?.onItemClick(context.resources.getString(R.string.open), app)
+        } else if (!isFocusedTask(app.id)) {
+            // 桌面模式下多个窗口可以同时可见，非焦点窗口点击后应置顶/恢复而不是最小化。
+            listener?.onItemClick(context.resources.getString(R.string.show), app)
+        } else {
+            reportMinimizeTarget(app, anchor)
+            listener?.onItemClick(context.resources.getString(R.string.minimize), app)
+        }
+    }
+
+    private fun isFocusedTask(id: Int): Boolean {
+        val runningTasks = systemUIActivityManager.getRunningTasks(MAX_RUNNING_TASKS)
+        for (task in runningTasks) {
+            if (task.taskId == id) {
+                return task.isFocused
+            }
+        }
+        return false
+    }
+
     private fun isShowing(id: Int): Boolean {
         val runningTasks = systemUIActivityManager.getRunningTasks(MAX_RUNNING_TASKS)
         var runningTask: RunningTaskInfo? = null
@@ -611,6 +632,9 @@ class DockAppAdapter(private val context: Context) :
 //        }
         val layout = dockAppLayout
         if(animating == true && layout != null){
+            // 此时数据只进了 pending、apps 未动，动画期间无论发生多少次布局，
+            // RecyclerView 看到的都是上一次已通知的快照；重试会带着最新 pending
+            // 走 dispatchDataDiff()，不存在“数据已变、通知未发”的窗口。
             layout.post {
                 notifyDataSetChangedWapper()
             }
@@ -660,6 +684,9 @@ class DockAppAdapter(private val context: Context) :
      * 这样 RecyclerView 才能跑新增/移除/位移动画，而不是整列表瞬间重刷。
      */
     private fun dispatchDataDiff(forceRebindAll: Boolean = false) {
+        // 先把 pending 落到 apps 再算 diff：数据落地与通知派发在同一次主线程调用里
+        // 完成，中间不可能插入 RecyclerView 布局。
+        syncPendingData()
         val oldApps = boundApps
         val oldSignatures = boundSignatures
         val newApps = ArrayList(apps)
@@ -718,10 +745,30 @@ class DockAppAdapter(private val context: Context) :
         }
     }
 
+    /**
+     * 只把最新数据存入 pending，不直接改 apps：apps 始终等于上一次已经随通知一起
+     * 提交给 RecyclerView 的快照。
+     *
+     * 背景：旧实现先改 apps 再通知，而 notifyDataSetChangedWapper() 在图标点击
+     * 缩放动画（animating）期间会把通知 post 推迟。推迟窗口里 updateNaviWidth()
+     * 改窗口宽度/动画帧都会触发一次布局，RecyclerView 读到新的 itemCount 却复用
+     * 上一次布局的 holder，抛 “Inconsistency detected. Invalid view holder
+     * adapter position”，launcher 进程直接崩溃（boot 期 LINUX_APPS_CHANGED 热更新
+     * 广播触发全量 dock 重建撞上该窗口时就是这个堆栈）。改成 pending 后，推迟期间
+     * RecyclerView 看到的仍是上一次已通知的快照，任意时刻布局都自洽；动画期间的
+     * post 重试也会带着最新 pending 走 dispatchDataDiff()，不再丢刷新（issue #507）。
+     */
     fun setData(tasks: MutableList<TaskInfo>) {
 //        Log.d(TAG, "setData() called with: tasks = $tasks")
-        this.apps.clear()
-        this.apps.addAll(tasks)
+        pendingTasks = ArrayList(tasks)
+    }
+
+    /** 把 pending 应用到 apps。只在 dispatchDataDiff() 开头（主线程）调用。 */
+    private fun syncPendingData() {
+        val pending = pendingTasks ?: return
+        apps.clear()
+        apps.addAll(pending)
+        pendingTasks = null
     }
 
     fun moveItem(from: Int, to: Int) {
@@ -759,7 +806,7 @@ class DockAppAdapter(private val context: Context) :
 
     class ViewHolder(viewGroup: ViewGroup) :
         RecyclerView.ViewHolder(viewGroup) {
-        val iconIV: ImageView = viewGroup.findViewById(R.id.app_icon_iv)!!
+        val iconIV: DockIconView = viewGroup.findViewById(R.id.app_icon_iv)!!
         val viewStatus: View = viewGroup.findViewById(R.id.status_v)!!
         val appll : FrameLayout = viewGroup.findViewById(R.id.app_ll)!!
         val x11Iv : ImageView = viewGroup.findViewById(R.id.x11_badge)!!

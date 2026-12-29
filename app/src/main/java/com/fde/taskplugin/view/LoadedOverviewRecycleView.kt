@@ -25,6 +25,7 @@ import android.view.View
 import android.view.View.DRAG_FLAG_GLOBAL
 import android.view.View.OnFocusChangeListener
 import android.view.ViewGroup
+import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -37,6 +38,7 @@ import com.fde.taskplugin.R
 import com.fde.taskplugin.data.AppData
 import com.fde.taskplugin.data.DockContext
 import com.fde.taskplugin.utils.AppUtils
+import com.fde.taskplugin.utils.IconNormalizer
 import com.fde.taskplugin.utils.ImageUtils
 import com.fde.taskplugin.utils.LaunchUtils
 import com.fde.taskplugin.utils.Utils
@@ -53,6 +55,9 @@ constructor(
     var overviewWindow: AppOverviewWindow ?= null
     var list: MutableList<AppData> ?= null
     private var rowSpacingDecoration: RowSpacingDecoration? = null
+    private var tapDownX = -1f
+    private var tapDownY = -1f
+    private var tapOnBlankCandidate = false
 
     companion object {
         public const val NUMBER_OF_COLUMNS = 7
@@ -65,6 +70,54 @@ constructor(
         setLayoutManager(layoutManager)
         appListAdapter = AppListAdapter(context)
         adapter = appListAdapter
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                tapOnBlankCandidate = isPrimaryPointer(ev)
+                tapDownX = ev.x
+                tapDownY = ev.y
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (tapOnBlankCandidate) {
+                    val slop = ViewConfiguration.get(context).scaledTouchSlop
+                    if (Math.abs(ev.x - tapDownX) > slop || Math.abs(ev.y - tapDownY) > slop) {
+                        tapOnBlankCandidate = false
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                val candidate = tapOnBlankCandidate
+                tapOnBlankCandidate = false
+                val handled = super.dispatchTouchEvent(ev)
+                if (candidate && !isOnAppClickView(tapDownX, tapDownY)) {
+                    overviewWindow?.dismiss()
+                }
+                return handled
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                tapOnBlankCandidate = false
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun isPrimaryPointer(ev: MotionEvent): Boolean {
+        if (ev.isButtonPressed(MotionEvent.BUTTON_SECONDARY) ||
+            ev.isButtonPressed(MotionEvent.BUTTON_TERTIARY)) {
+            return false
+        }
+        return true
+    }
+
+    private fun isOnAppClickView(x: Float, y: Float): Boolean {
+        val item = findChildViewUnder(x, y) ?: return false
+        val clickView = item.findViewById<View>(R.id.app_click_view) ?: return false
+        val localX = x - item.left
+        val localY = y - item.top
+        return localX >= clickView.left && localX <= clickView.right &&
+                localY >= clickView.top && localY <= clickView.bottom
     }
 
     fun setData(apps: MutableList<AppData>) {
@@ -143,19 +196,31 @@ constructor(
             position: Int,
         ) {
             val appData = apps[position]
+            Glide.with(GlobalSystemUIContext.getContext()).clear(holder.iconIV!!)
             if(appData?.linuxInfo != null){
-                Log.d(TAG, "onBindViewHolder() linuxpath=${Utils.linuxRootPath}${appData?.iconPath}")
+                val iconPath = "${Utils.linuxRootPath}${appData?.iconPath}"
+                Log.d(TAG, "onBindViewHolder() linuxpath=$iconPath")
                 if(appData.linuxInfo?.iconType == ImageUtils.SURFFIX_SVG || appData.linuxInfo?.iconType == ImageUtils.SURFFIX_SVGZ){
-                    val svgDrawable = ImageUtils.getSVGDrawable(
-                        "${Utils.linuxRootPath}${appData?.iconPath}",
-                        context
-                    )
-                    holder.iconIV?.setImageDrawable(svgDrawable)
+                    val cacheKey = "overview:linux-svg:$iconPath"
+                    val cached = IconNormalizer.getCachedDrawable(context, cacheKey)
+                    if (cached != null) {
+                        holder.iconIV?.cacheKey = cacheKey
+                        holder.iconIV?.setNormalizedDrawable(cached)
+                    } else {
+                        val svgDrawable = ImageUtils.getSVGDrawable(iconPath, context)
+                        holder.iconIV?.setIconDrawable(svgDrawable, cacheKey)
+                    }
                 } else {
+                    holder.iconIV?.setIconDrawable(
+                        context.getDrawable(R.drawable.linux_x11),
+                        "overview:placeholder:linux_x11"
+                    )
+                    val cacheKey = "overview:linux-png:$iconPath"
+                    holder.iconIV?.cacheKey = cacheKey
                     Glide.with(GlobalSystemUIContext.getContext())
-                        .load("${Utils.linuxRootPath}${appData?.iconPath}")
-                        .centerCrop()
-                        .placeholder(context.getDrawable(R.drawable.linux_x11))
+                        .load(iconPath)
+                        .dontTransform()
+                        .override(IconNormalizer.CANONICAL_SIZE, IconNormalizer.CANONICAL_SIZE)
                         .into(holder.iconIV!!)
                 }
                 holder.badgeIv?.visibility = VISIBLE
@@ -166,7 +231,9 @@ constructor(
                 }
             } else {
                 holder.nameTV?.text = appData?.name
-                holder.iconIV?.setImageDrawable(appData!!.icon)
+                val iconKey = "overview:android:${appData?.packageName}:${appData?.componentName}"
+                val icon = appData?.icon ?: context.getDrawable(R.drawable.linux_x11)
+                holder.iconIV?.setIconDrawable(icon, iconKey)
             }
             holder.clickView?.setOnClickListener{
                 if(contextWindow?.isShowing() == true){
@@ -197,7 +264,9 @@ constructor(
                 appOverviewWindow?.focusView = holder.itemView
             }
             holder.itemView.setOnKeyListener { v, keyCode, event ->
-                if(keyCode == KEYCODE_TAB && event.action == KeyEvent.ACTION_DOWN){
+                if (appOverviewWindow?.handleOverviewKey(keyCode, event) == true) {
+                    return@setOnKeyListener true
+                } else if(keyCode == KEYCODE_TAB && event.action == KeyEvent.ACTION_DOWN){
                     return@setOnKeyListener true
                 } else if(keyCode == KEYCODE_TAB && event.action == KeyEvent.ACTION_UP) {
                     appOverviewWindow?.searchEt?.requestFocus()
@@ -418,7 +487,7 @@ constructor(
             RecyclerView.ViewHolder(
                 appInfoLayout,
             ) {
-            val iconIV = appInfoLayout.findViewById<ImageView?>(R.id.app_info_icon)
+            val iconIV = appInfoLayout.findViewById<OverviewIconView?>(R.id.app_info_icon)
             val nameTV = appInfoLayout.findViewById<TextView?>(R.id.app_info_name)
             var clickView = appInfoLayout.findViewById<FrameLayout?>(R.id.app_click_view)
             var badgeIv = appInfoLayout.findViewById<ImageView?>(R.id.app_info_badge)

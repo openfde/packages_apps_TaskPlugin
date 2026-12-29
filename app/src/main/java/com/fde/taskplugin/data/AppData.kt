@@ -18,3 +18,36 @@ class AppData {
 
 
 }
+
+/** Structural comparison used to skip needless overview/dock rebinds. */
+fun sameAppList(first: List<AppData>?, second: List<AppData>?): Boolean {
+    if (first === second) return true
+    if (first == null || second == null || first.size != second.size) return false
+    for (index in first.indices) {
+        val left = first[index]
+        val right = second[index]
+        if (left === right) continue
+        if (left.packageName != right.packageName ||
+            left.fileName != right.fileName ||
+            left.name != right.name ||
+            left.componentName != right.componentName ||
+            left.iconPath != right.iconPath ||
+            left.icon !== right.icon
+        ) {
+            return false
+        }
+        val leftInfo = left.linuxInfo
+        val rightInfo = right.linuxInfo
+        if ((leftInfo == null) != (rightInfo == null)) return false
+        if (leftInfo != null && rightInfo != null) {
+            if (leftInfo.iconPath != rightInfo.iconPath ||
+                leftInfo.iconType != rightInfo.iconType ||
+                leftInfo.name != rightInfo.name ||
+                leftInfo.zhName != rightInfo.zhName
+            ) {
+                return false
+            }
+        }
+    }
+    return true
+}

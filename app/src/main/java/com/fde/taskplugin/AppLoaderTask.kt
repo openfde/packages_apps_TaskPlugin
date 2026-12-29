@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Message
@@ -16,6 +17,9 @@ import com.fde.taskplugin.provider.DockAppsProvider.Companion.PACKAGE_X11
 import com.fde.taskplugin.utils.DeviceUtils.BASEURL
 import com.fde.taskplugin.utils.DeviceUtils.URL_FDEMODE
 import com.fde.taskplugin.utils.DeviceUtils.URL_GETALLAPP
+import com.fde.taskplugin.utils.IconNormalizer
+import com.fde.taskplugin.utils.ImageUtils
+import com.fde.taskplugin.utils.Utils
 import com.xwdz.http.QuietOkHttp
 import com.xwdz.http.callback.JsonCallBack
 import okhttp3.Call
@@ -38,6 +42,7 @@ class AppLoaderTask(context: Context?, target: Handler?) : Runnable {
     private val loaderTarget: WeakReference<Handler?>?
     private val loaderAndroidApps: MutableList<AppData> = ArrayList()
     private val loaderLinuxApps: MutableList<AppData> = ArrayList()
+    private var androidIconCache: HashMap<String, Drawable> = HashMap()
     private val lock = Any()
     @Volatile private var loadToken = 0
     private var stopped = false
@@ -56,8 +61,9 @@ class AppLoaderTask(context: Context?, target: Handler?) : Runnable {
         if (stopped || token != loadToken) {
             return
         }
+        // getLinuxApps() completes asynchronously and calls sendAllApps(); publishing
+        // an intermediate snapshot here caused a second callback + full adapter rebuild.
         getLinuxApps(false, 1, token)
-        sendAllApps(token)
     }
 
     private fun sendAllApps(token: Int) {
@@ -103,14 +109,14 @@ class AppLoaderTask(context: Context?, target: Handler?) : Runnable {
             activityInfoList.addAll(launcherApps.getActivityList(null, userHandle))
         }
         val androidApps: MutableList<AppData> = ArrayList()
+        val newIconCache = HashMap<String, Drawable>(activityInfoList.size)
         for (info in activityInfoList) {
-            val appData = convertAppData(info)
+            val appData = convertAppData(info, newIconCache)
             androidApps.add(appData)
         }
+        androidIconCache = newIconCache
         androidApps.sortWith { appDataOne: AppData, appDataTwo: AppData ->
-            appDataOne.name!!.compareTo(
-                appDataTwo.name!!,
-            )
+            (appDataOne.name ?: "").compareTo(appDataTwo.name ?: "")
         }
         synchronized(lock) {
             loaderAndroidApps.clear()
@@ -118,15 +124,39 @@ class AppLoaderTask(context: Context?, target: Handler?) : Runnable {
         }
     }
 
-    private fun convertAppData(info: LauncherActivityInfo): AppData{
+    private fun convertAppData(info: LauncherActivityInfo, newIconCache: MutableMap<String, Drawable>): AppData{
         val appData = AppData()
         appData.name = info.label as String
         appData.componentName = info.componentName
         appData.packageName = info.applicationInfo.packageName
-        val density: Int = context?.resources?.displayMetrics?.densityDpi ?: 0
-//        Log.d(TAG, "convertAppData density = $density")
-        appData.icon = info.getIcon(480)
-//        Log.d(TAG, "convertAppData() returned: $appData")
+        var updateTime = 0L
+        try {
+            val ctx = context
+            if (ctx != null) {
+                updateTime = ctx.packageManager.getPackageInfo(info.applicationInfo.packageName, 0).lastUpdateTime
+            }
+        } catch (t: Throwable) {
+            // package may be transiently unavailable while updating; fall back to component-only key
+        }
+        val iconKey = "${info.componentName.flattenToString()}@$updateTime"
+        val cachedIcon = androidIconCache[iconKey]
+        val icon = cachedIcon ?: info.getIcon(480)
+        if (icon != null) {
+            newIconCache[iconKey] = icon
+        }
+        appData.icon = icon
+        // Normalize newly loaded icons on this worker thread so the UI thread only
+        // receives a cached bitmap when the overview/dock binds it.
+        val ctx = context
+        if (cachedIcon == null && icon != null && ctx != null) {
+            try {
+                val source = icon.constantState?.newDrawable(ctx.resources)?.mutate() ?: icon
+                val overviewKey = "overview:android:${appData.packageName}:${appData.componentName}"
+                IconNormalizer.normalize(ctx, source, overviewKey)
+            } catch (t: Throwable) {
+                Log.d(TAG, "prewarm android icon failed: ${t.message}")
+            }
+        }
         return appData
     }
 
@@ -140,9 +170,26 @@ class AppLoaderTask(context: Context?, target: Handler?) : Runnable {
         appData.linuxInfo = info
         appData.iconPath = info.iconPath
         appData.fileName = info.fileName
-//        appData.icon = ImageUtils.getImage(info.Icon, info.getIconType(), info.getName(), context)
-//        Log.d(TAG, "convertAppData() returned: $appData")
+        prewarmSvgIcon(info)
         return appData
+    }
+
+    private fun prewarmSvgIcon(info: AppListResult.DataBeanX.DataBean) {
+        if (info.iconType != ImageUtils.SURFFIX_SVG && info.iconType != ImageUtils.SURFFIX_SVGZ) {
+            return
+        }
+        val ctx = context ?: return
+        val rootPath = Utils.linuxRootPath ?: return
+        val iconPath = "$rootPath${info.iconPath}"
+        val cacheKey = "overview:linux-svg:$iconPath"
+        try {
+            if (IconNormalizer.getCachedDrawable(ctx, cacheKey) == null) {
+                val svgDrawable = ImageUtils.getSVGDrawable(iconPath, ctx)
+                IconNormalizer.normalize(ctx, svgDrawable, cacheKey)
+            }
+        } catch (t: Throwable) {
+            Log.d(TAG, "prewarm svg icon failed: ${t.message}")
+        }
     }
 
     fun getLinuxApps(forceRefresh: Boolean, page: Int, token: Int){
@@ -151,10 +198,15 @@ class AppLoaderTask(context: Context?, target: Handler?) : Runnable {
             .addParams("page_size", pageSize.toString())
             .addParams("refresh", forceRefresh.toString())
             .addParams("page_enable", "true")
-            .setCallbackToMainUIThread(true)
+            .setCallbackToMainUIThread(false)
             .execute(object : JsonCallBack<AppListResult>() {
                 override fun onFailure(call: Call?, e: Exception?) {
                     Log.d(TAG, "onFailure() called with: call = $call, e = $e")
+                    if (stopped || token != loadToken) {
+                        return
+                    }
+                    // Still publish Android apps (and the previous Linux snapshot) on failure.
+                    sendAllApps(token)
                 }
 
                 override fun onSuccess(call: Call?, response: AppListResult?) {
@@ -163,7 +215,11 @@ class AppLoaderTask(context: Context?, target: Handler?) : Runnable {
                         Log.d(TAG, "onSuccess() ignored stale result: token = $token, loadToken = $loadToken")
                         return
                     }
-                    val data = response?.getData()?.getData() ?: return
+                    val data = response?.getData()?.getData()
+                    if (data == null) {
+                        sendAllApps(token)
+                        return
+                    }
                     val linuxApps: MutableList<AppData> = ArrayList()
                     for (info in data) {
                         val appData = convertAppData(info)

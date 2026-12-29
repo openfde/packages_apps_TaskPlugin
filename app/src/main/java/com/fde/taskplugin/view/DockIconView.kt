@@ -6,6 +6,7 @@ import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.content.Context
+import android.graphics.drawable.Drawable
 import android.util.AttributeSet
 import android.util.Log
 import android.view.MotionEvent
@@ -16,6 +17,7 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import androidx.appcompat.widget.AppCompatImageView
+import com.fde.taskplugin.utils.IconNormalizer
 
 class DockIconView @JvmOverloads constructor(
     context: Context,
@@ -68,6 +70,18 @@ class DockIconView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         resetScaleAnimation()
         super.onDetachedFromWindow()
+    }
+
+    override fun setImageDrawable(drawable: Drawable?) {
+        super.setImageDrawable(IconNormalizer.normalize(context, drawable))
+    }
+
+    /**
+     * Sets a Dock icon through the shared 176/192 size normalization.
+     * A stable [cacheKey] avoids re-rasterizing the same icon on every bind.
+     */
+    fun setIconDrawable(drawable: Drawable?, cacheKey: String? = null) {
+        super.setImageDrawable(IconNormalizer.normalize(context, drawable, cacheKey))
     }
 
     private fun animatePress() {

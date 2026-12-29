@@ -58,6 +58,8 @@ class DockAppsProvider(private val context: Context, private val updater: DockTa
         const val ACTION_SHOW_RECENTS = "com.fde.systemui.SHOW_RECENTS"
         /** Sent when the persisted dock/pin state changes so every display taskbar refreshes. */
         const val ACTION_DOCK_STATE_CHANGED = "com.fde.taskplugin.DOCK_STATE_CHANGED"
+        /** fde_ctrl 后台 rescan 发现 Linux 应用列表变化后经 waydroid shell 注入的广播。 */
+        const val ACTION_LINUX_APPS_CHANGED = "com.fde.taskplugin.LINUX_APPS_CHANGED"
 
         private val AM_WRAPPER = ActivityManagerWrapper.getInstance()
         private val TC_WRAPPER = TaskStackChangeListeners.getInstance()
