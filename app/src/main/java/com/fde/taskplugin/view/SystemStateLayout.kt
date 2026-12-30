@@ -218,7 +218,7 @@ class SystemStateLayout(context: Context?, attrs: AttributeSet?) :
         inputMethodList.forEach({
             if(currentInputMethod == it.id){
                 imeBtn?.visibility = View.VISIBLE
-                imeBtn?.setImageDrawable(it.loadIcon(context!!.packageManager))
+                imeBtn?.setImageResource(R.drawable.icon_ime)
             }
         })
     }

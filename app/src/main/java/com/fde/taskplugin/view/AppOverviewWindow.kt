@@ -19,6 +19,7 @@ import android.view.KeyEvent
 import android.view.KeyEvent.KEYCODE_ENTER
 import android.view.KeyEvent.KEYCODE_TAB
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams
@@ -38,6 +39,7 @@ import androidx.viewpager.widget.ViewPager.SCROLL_STATE_IDLE
 import androidx.viewpager.widget.ViewPager.SCROLL_STATE_SETTLING
 import com.fde.taskplugin.R
 import com.fde.taskplugin.data.AppData
+import com.fde.taskplugin.data.sameAppList
 import com.fde.taskplugin.provider.AppProvider
 import com.fde.taskplugin.provider.DockAppsProvider
 import com.fde.taskplugin.utils.ImageUtils
@@ -135,7 +137,7 @@ class AppOverviewWindow(
             overlayVisibleNotified = true
             Utils.notifyOverlayVisible(getContext(), true)
         }
-        ImageUtils.set("fde.click_as_touch", "true")
+        ImageUtils.set("vendor.sys.click_as_touch", "true")
         initViews()
         playEnterAnimation()
         blurWallPaper(1.0f * OVERVIEW_BG_RADIUS)
@@ -199,14 +201,23 @@ class AppOverviewWindow(
                 layoutParams1.leftMargin = 100
                 getContentView()?.findViewById<View>(R.id.search_iv)?.layoutParams = layoutParams1
                 getContentView()?.findViewById<View>(R.id.search_iv)?.requestLayout()
+                searchEt?.isCursorVisible = false
                 searchEt?.getText()?.clear();
             }
         }
         // Stay focused so hardware keys type into the field. Caret blinks only after input starts.
         searchEt?.requestFocus()
-        searchEt?.isCursorVisible = !searchEt?.text.isNullOrEmpty()
+        searchEt?.isCursorVisible = false
+        searchEt?.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_DOWN) {
+                searchEt?.isCursorVisible = true
+            }
+            false
+        }
         searchEt?.setOnKeyListener { v, keyCode, event ->
-            if(keyCode == KEYCODE_TAB && event.action == KeyEvent.ACTION_DOWN){
+            if (handleOverviewKey(keyCode, event)) {
+                return@setOnKeyListener true
+            } else if(keyCode == KEYCODE_TAB && event.action == KeyEvent.ACTION_DOWN){
                 return@setOnKeyListener true
             } else if(keyCode == KEYCODE_TAB && event.action == KeyEvent.ACTION_UP) {
                 focusView?.requestFocus()
@@ -217,7 +228,20 @@ class AppOverviewWindow(
                 return@setOnKeyListener false
             }
         }
+        mContentView?.setOnKeyListener { _, keyCode, event ->
+            handleOverviewKey(keyCode, event)
+        }
 
+    }
+
+    fun handleOverviewKey(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE || keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                dismiss()
+            }
+            return true
+        }
+        return false
     }
 
     private fun blurWallPaper(radius: Float) {
@@ -227,7 +251,7 @@ class AppOverviewWindow(
         this.blurWallPaperRadius = radius
         wallpaperView = getContentView()?.findViewById<ImageView>(R.id.bg_iv)
 //        Log.d(TAG, "blurWallPaper() called with: radius = $radius  ${radius.toInt()}")
-        if(Utils.getProperty("fde.systemui.blurlevel", 0) == 0){
+        if(Utils.getProperty("vendor.sys.blur_level", 0) == 0){
             Utils.setBackgroundBlurRadius(getContentView(), radius.toInt())
             wallpaperView?.visibility = View.GONE
         } else {
@@ -357,7 +381,7 @@ class AppOverviewWindow(
             return
         }
         dismissing = true
-        ImageUtils.set("fde.click_as_touch", "false")
+        ImageUtils.set("vendor.sys.click_as_touch", "false")
         // Let the launcher state animate back together with the window exit animation.
         Utils.notifyOverlayVisible(getContext(), false)
         playExitAnimation()
@@ -453,7 +477,12 @@ class AppOverviewWindow(
             overlayVisibleNotified = false
             Utils.notifyOverlayVisible(getContext(), false)
         }
-        filterApps(null, 0)
+        runnable?.let { handler.removeCallbacks(it) }
+        appsVp = null
+        indicatorMi = null
+        searchEt = null
+        searchLl = null
+        bgView = null
         focusView = null
         clearContextAnchor()
         contextWindow?.dismissImmediately()
@@ -464,8 +493,10 @@ class AppOverviewWindow(
     override fun onClick(v: View?) {
         if(v == getContentView()){
             dismiss()
-        } else if( v == searchLl){
-
+        } else if (v == searchLl) {
+            searchEt?.requestFocus()
+            searchEt?.isCursorVisible = true
+            searchEt?.setSelection(searchEt?.text?.length ?: 0)
         } else if( v == appsVp){
             dismiss()
         } else if( v == bgView){
@@ -476,16 +507,22 @@ class AppOverviewWindow(
     }
 
     fun updateAppList(apps: MutableList<AppData>) {
+        if (sameAppList(this.apps, apps)) {
+            return
+        }
         val currentPage = appsVp?.currentItem ?: 0
         this.apps.clear()
         this.apps.addAll(apps)
         appPages = apps.chunked(NUMBER_OF_COLUMNS * div) as MutableList<MutableList<AppData>>
-        appsVp?.adapter = AppsPagerAdapter(appPages, this)
-        val lastPage = max(0, appPages.size - 1)
-        if (currentPage > 0) {
-            appsVp?.setCurrentItem(minOf(currentPage, lastPage), false)
+        val viewPager = appsVp
+        if (viewPager != null && viewPager.isAttachedToWindow) {
+            viewPager.adapter = AppsPagerAdapter(appPages, this)
+            val lastPage = max(0, appPages.size - 1)
+            if (currentPage > 0) {
+                viewPager.setCurrentItem(minOf(currentPage, lastPage), false)
+            }
+            updateChannel()
         }
-        updateChannel()
     }
 
     private fun calculateRowsPerPage(

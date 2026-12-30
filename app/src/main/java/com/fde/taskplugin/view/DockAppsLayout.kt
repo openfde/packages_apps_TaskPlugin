@@ -41,6 +41,7 @@ import com.fde.taskplugin.TaskInfo.Companion.DOCK_TYPE_TRASH
 import com.fde.taskplugin.adapter.DockAppAdapter
 import com.fde.taskplugin.data.AppData
 import com.fde.taskplugin.data.DockContext
+import com.fde.taskplugin.data.sameAppList
 import com.fde.taskplugin.provider.AllAppsProvider
 import com.fde.taskplugin.provider.DockAppsProvider
 import com.fde.taskplugin.provider.DockAppsProvider.Companion.ACTION_DOCK_OVERVIEW
@@ -593,9 +594,9 @@ constructor(
         val trashLen = Settings.System.getInt(context.contentResolver, "trash_storage", 0)
         Log.d(TAG, "trash_storage $trashLen")
         return if (trashLen > 0) {
-            context.getDrawable(R.drawable.icon_recycle_not_empty)
+            context.getDrawable(R.drawable.icon_trash)
         } else {
-            context.getDrawable(R.drawable.icon_recycle_empty)
+            context.getDrawable(R.drawable.icon_trash)
         }
     }
 
@@ -1299,9 +1300,10 @@ constructor(
     private fun showAppsOverview() {
         makeOverviewWinow()
         if(appOverviewWindow?.isShowing() != true){
-            // The grid paints the cached list immediately; this reload replaces it once
-            // LauncherApps includes packages that were installed since the last scan.
+            // Filter the cached list locally instead of issuing a full reload on every
+            // open; install/uninstall broadcasts trigger the expensive reload path.
             overviewProvider?.provideAppsWithFilterAsync(TYPE_ALL, null)
+            appOverviewWindow?.updateAppList(overviewApps)
             appOverviewWindow?.showPopupWindow()
             if (dockAppAdapter?.getTopTaskId() != -1){
                 launcherResumeFlag = true
@@ -1356,10 +1358,14 @@ constructor(
             appOverviewWindow?.displayId = display?.displayId
                 ?: context.display?.displayId
                 ?: Display.DEFAULT_DISPLAY
+            appOverviewWindow?.updateAppList(overviewApps)
         }
     }
 
     override fun onAppListUpdated(list: List<AppData>) {
+        if (sameAppList(overviewApps, list)) {
+            return
+        }
         overviewApps.clear()
         overviewApps.addAll(list)
         dockProvider.mayFillPersistTaskInfo()
@@ -1370,12 +1376,20 @@ constructor(
 
     override fun onUninstall(packageName: String) {
         dockProvider.unpin(packageName)
-        overviewProvider?.provideAppsWithFilterAsync(TYPE_ALL, null);
+        overviewProvider?.provideAppsWithFilterAsync(TYPE_ALL, null)
+        overviewProvider?.reload()
 //        dockProvider.updateUninstall(packageName)
     }
 
     override fun onInstall(packageName: String?) {
         Log.d(TAG, "onInstall() packageName=$packageName")
+        overviewProvider?.reload()
+    }
+
+    /** fde_ctrl 后台 rescan 后广播的 Linux 应用列表变化：重新拉取内存快照。
+     *  reload 全链路带 token 代际与 sameAppList 短路，列表未变时不会刷新 UI。 */
+    fun onLinuxAppsChanged() {
+        Log.d(TAG, "onLinuxAppsChanged()")
         overviewProvider?.reload()
     }
 

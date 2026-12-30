@@ -28,6 +28,7 @@ import com.android.systemui.plugins.TaskbarPlugin
 import com.android.systemui.plugins.annotations.Requires
 import com.fde.taskplugin.provider.AllAppsProvider
 import com.fde.taskplugin.provider.DockAppsProvider.Companion.ACTION_DOCK_STATE_CHANGED
+import com.fde.taskplugin.provider.DockAppsProvider.Companion.ACTION_LINUX_APPS_CHANGED
 import com.fde.taskplugin.receiver.UninstallReceiver
 import com.fde.taskplugin.utils.HostDesktopMode
 import com.fde.taskplugin.utils.SPUtils
@@ -77,6 +78,7 @@ class TaskbarOverlay : TaskbarPlugin, UninstallReceiver.AppUninstallListener {
     private var receiver: BroadcastReceiver? = null
     var resolver: ContentResolver? = null
     private var dockStateReceiver: BroadcastReceiver? = null
+    private var linuxAppsChangedReceiver: BroadcastReceiver? = null
 
     // 系统 size/density/字体缩放变化的监听与去抖（全局共享，通知所有 display 实例）
     private val configHandler = Handler(Looper.getMainLooper())
@@ -148,6 +150,26 @@ class TaskbarOverlay : TaskbarPlugin, UninstallReceiver.AppUninstallListener {
             dockStateReceiver,
             IntentFilter(ACTION_DOCK_STATE_CHANGED),
             RECEIVER_NOT_EXPORTED,
+        )
+
+        // fde_ctrl（宿主机）后台 rescan 发现 Linux 应用列表变化后，通过
+        // `waydroid shell am broadcast` 注入该广播；收到后各 display 重新拉取
+        // fde_ctrl 的内存快照（refresh=false，3-5ms），不触发昂贵的全量刷新。
+        // RECEIVER_EXPORTED：发送方是容器外注入的 shell 广播，并非本应用自身。
+        linuxAppsChangedReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != ACTION_LINUX_APPS_CHANGED) {
+                    return
+                }
+                for (i in 0 until taskbarInstances.size()) {
+                    taskbarInstances.valueAt(i).onLinuxAppsChanged()
+                }
+            }
+        }
+        hostContext!!.registerReceiver(
+            linuxAppsChangedReceiver!!,
+            IntentFilter(ACTION_LINUX_APPS_CHANGED),
+            RECEIVER_EXPORTED,
         )
 
         registPackageUpdate()
@@ -328,6 +350,14 @@ class TaskbarOverlay : TaskbarPlugin, UninstallReceiver.AppUninstallListener {
             }
         }
         dockStateReceiver = null
+        linuxAppsChangedReceiver?.let {
+            try {
+                hostContext?.unregisterReceiver(it)
+            } catch (e: Exception) {
+                Log.w(TAG, "unregister linuxAppsChangedReceiver failed: ${e.message}")
+            }
+        }
+        linuxAppsChangedReceiver = null
         receiver?.let {
             try {
                 pluginContext?.unregisterReceiver(it)
@@ -545,7 +575,7 @@ class TaskbarOverlay : TaskbarPlugin, UninstallReceiver.AppUninstallListener {
             taskbarRoot.postDelayed({
                 dockAppsLayout?.updateNaviWindowFlags()
             }, 1000)
-            if (Utils.getProperty("fde.systemui.blurlevel", 0) == 0) {
+            if (Utils.getProperty("vendor.sys.blur_level", 0) == 0) {
                 Utils.setBackgroundBlurRadius(
                     dockAppsGroup?.findViewById(R.id.root_blur), 70, 16f)
             } else {
@@ -572,6 +602,11 @@ class TaskbarOverlay : TaskbarPlugin, UninstallReceiver.AppUninstallListener {
 
         fun onInstall(packageName: String?) {
             dockAppsLayout?.onInstall(packageName)
+        }
+
+        /** Linux 应用列表变化（fde_ctrl 后台 rescan 广播），重新拉取所有应用列表。 */
+        fun onLinuxAppsChanged() {
+            dockAppsLayout?.onLinuxAppsChanged()
         }
 
         fun dismissPopups() {
